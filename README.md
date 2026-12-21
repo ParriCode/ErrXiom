@@ -1,5 +1,9 @@
 # ErrXiom
 
+[![Rust CI](https://github.com/ParriCode/ErrXiom/actions/workflows/ci.yml/badge.svg)](https://github.com/ParriCode/ErrXiom/actions/workflows/ci.yml)
+![License](https://img.shields.io/badge/license-0BSD-blue)
+
+
 ErrXiom turns Rust errors into diagnostics that explain **what failed**,
 **why it failed**, and **how to fix it**.
 
