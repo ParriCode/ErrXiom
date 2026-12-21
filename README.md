@@ -33,12 +33,10 @@ and structured output.
 
 ## Quick start
 
-Add ErrXiom to your `Cargo.toml`:
+From your Rust project directory, add [ErrXiom](https://crates.io/crates/errxiom) with Cargo.
 
-
-```toml
-[dependencies]
-errxiom = { path = "../ErrXiom" }
+```sh
+cargo add errxiom
 ```
 
 Copy this into `src/main.rs` and run `cargo run` to print the message above.
