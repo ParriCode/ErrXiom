@@ -1,0 +1,5 @@
+error: Diagnose requires an enum
+ --> tests/ui/not_enum.rs:2:8
+  |
+2 | struct Invalid;
+  |        ^^^^^^^

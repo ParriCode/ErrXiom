@@ -1,0 +1,36 @@
+[workspace]
+members = ["errxiom-derive"]
+default-members = [".", "errxiom-derive"]
+exclude = ["tests/renamed"]
+resolver = "3"
+
+[package]
+name = "errxiom"
+description = "Turn typed Rust errors into diagnostics with error codes, recovery advice, and structured output."
+version = "0.1.0"
+edition = "2024"
+authors = ["Jose Luis Parrilla Fuentes <theparri@protonmail.com>"]
+license = "0BSD"
+
+[features]
+default = []
+color = []
+json = ["dep:serde", "dep:serde_json"]
+csv = ["dep:serde", "dep:csv"]
+toml = ["dep:serde", "dep:toml"]
+toon = ["dep:serde", "dep:serde_toon"]
+xml = ["dep:serde", "dep:quick-xml", "quick-xml/serialize"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+csv = { version = "1", optional = true }
+toml = { version = "1", optional = true }
+serde_toon = { version = "0.3", optional = true }
+quick-xml = { version = "0.42", optional = true }
+errxiom-derive = { version = "0.1.0", path = "errxiom-derive" }
+
+[dev-dependencies]
+thiserror = "2"
+
+trybuild = "1"

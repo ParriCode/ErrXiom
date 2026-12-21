@@ -1,0 +1,34 @@
+name: Rust
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [default, color, json, csv, toml, toon, xml, all]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Test feature configuration
+        run: |
+          case "${{ matrix.feature }}" in
+            default) cargo +stable test --locked ;;
+            all) cargo +stable test --locked --all-features ;;
+            *) cargo +stable test --locked --no-default-features --features "${{ matrix.feature }}" ;;
+          esac
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo +stable doc --locked --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings -D missing-docs
+      - run: cargo +stable run --locked --manifest-path tests/renamed/Cargo.toml

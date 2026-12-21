@@ -1,0 +1,5 @@
+error: Escape a literal } with }}
+ --> tests/ui/unmatched.rs:5:14
+  |
+5 |     #[reason("Unexpected }")]
+  |              ^^^^^^^^^^^^^^

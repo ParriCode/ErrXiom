@@ -1,0 +1,5 @@
+error: #[reason] message cannot be empty
+ --> tests/ui/empty_message.rs:3:14
+  |
+3 |     #[reason("")]
+  |              ^^

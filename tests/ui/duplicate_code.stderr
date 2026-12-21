@@ -1,0 +1,5 @@
+error: Duplicate code 1 in Invalid
+ --> tests/ui/duplicate_code.rs:6:12
+  |
+6 |     #[code(1)]
+  |            ^

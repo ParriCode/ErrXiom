@@ -1,0 +1,5 @@
+error: Unclosed placeholder
+ --> tests/ui/unclosed.rs:5:16
+  |
+5 |     #[solution("Check {path")]
+  |                ^^^^^^^^^^^^^

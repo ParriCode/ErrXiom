@@ -1,0 +1,5 @@
+error: Diagnose requires at least one variant
+ --> tests/ui/empty_enum.rs:2:6
+  |
+2 | enum Invalid {}
+  |      ^^^^^^^

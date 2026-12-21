@@ -1,0 +1,5 @@
+error: Category cannot contain control characters
+ --> tests/ui/control_category.rs:2:12
+  |
+2 | #[category("IO\n")]
+  |            ^^^^^^

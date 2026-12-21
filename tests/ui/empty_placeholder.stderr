@@ -1,0 +1,5 @@
+error: Expected a field name or tuple index inside braces
+ --> tests/ui/empty_placeholder.rs:3:16
+  |
+3 |     #[solution("Try {}")]
+  |                ^^^^^^^^

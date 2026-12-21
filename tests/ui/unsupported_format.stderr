@@ -1,0 +1,5 @@
+error: Format specifiers are unsupported. Use a field name or tuple index
+ --> tests/ui/unsupported_format.rs:3:15
+  |
+3 |     #[details("{value:?}")]
+  |               ^^^^^^^^^^^

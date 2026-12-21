@@ -1,0 +1,5 @@
+error: Tuple index 1 out of range for Failed (field count: 1)
+ --> tests/ui/tuple_index.rs:3:14
+  |
+3 |     #[reason("{1}")]
+  |              ^^^^^

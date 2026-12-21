@@ -1,0 +1,5 @@
+error: Unknown field '{path}' on Missing
+ --> tests/ui/unknown_field.rs:5:15
+  |
+5 |     #[failure("Missing {path}")]
+  |               ^^^^^^^^^^^^^^^^

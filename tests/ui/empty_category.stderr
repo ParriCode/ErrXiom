@@ -1,0 +1,5 @@
+error: Category cannot be empty
+ --> tests/ui/empty_category.rs:2:12
+  |
+2 | #[category("  ")]
+  |            ^^^^

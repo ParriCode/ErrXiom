@@ -1,0 +1,29 @@
+error: Place #[code] on the variant, not on the enum
+ --> tests/ui/misplaced.rs:2:1
+  |
+2 | #[code(1)]
+  | ^^^^^^^^^^
+
+error: Place #[failure] on the variant, not on the enum
+ --> tests/ui/misplaced.rs:3:1
+  |
+3 | #[failure("Failed")]
+  | ^^^^^^^^^^^^^^^^^^^^
+
+error: Place #[category] on the enum, not on the variant
+ --> tests/ui/misplaced.rs:5:5
+  |
+5 |     #[category("IO")]
+  |     ^^^^^^^^^^^^^^^^^
+
+error: Place #[reason] on the variant, not on the field
+ --> tests/ui/misplaced.rs:7:9
+  |
+7 |         #[reason("Missing")]
+  |         ^^^^^^^^^^^^^^^^^^^^
+
+error: Place #[details] on the variant, not on the field
+  --> tests/ui/misplaced.rs:10:11
+   |
+10 |     Other(#[details("Details")] String),
+   |           ^^^^^^^^^^^^^^^^^^^^^
