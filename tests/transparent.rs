@@ -27,10 +27,15 @@ impl Diagnose for Inner {
     }
     fn diagnose(&self) -> Diagnosis {
         self.0.set(self.0.get() + 1);
-        Diagnosis::default()
+        let mut report = Diagnosis::default()
             .failure("Custom")
             .details("Hidden")
-            .verbose(false)
+            .verbose(false);
+        report.code = ErrorCode {
+            category: Some("CUSTOM"),
+            id: Some(10),
+        };
+        report
     }
 }
 
@@ -74,7 +79,7 @@ fn nested_accessors_do_not_construct_reports() {
     let report = e.diagnose();
     assert_eq!(inner.0.get(), 1);
     assert_eq!(report.details.as_deref(), Some("Hidden"));
-    assert_eq!(format!("{report:#}"), "ERROR Custom");
+    assert_eq!(format!("{report:#}"), "ERROR [CUSTOM-010] Custom");
 }
 
 #[test]
@@ -112,11 +117,56 @@ fn enum_default_forwards_unless_a_variant_defines_its_own_diagnostic() {
     for error in [io, nested] {
         assert_eq!(error.to_string(), "inner");
         assert_eq!(error.code().to_string(), "IO-007");
-        assert_eq!(format!("{:#}", error.diagnose()), "ERROR Custom");
+        assert_eq!(
+            format!("{:#}", error.diagnose()),
+            "ERROR [CUSTOM-010] Custom"
+        );
     }
     assert_eq!(Group::Local.diagnose().to_string(), "ERROR [APP-001]");
     assert_eq!(
         Group::Missing.diagnose().compact().to_string(),
         "ERROR [APP] | Missing configuration"
     );
+}
+
+#[derive(Debug, thiserror::Error, Diagnose)]
+#[error(transparent)]
+#[diagnose(transparent)]
+enum Context {
+    #[diagnose(transparent)]
+    #[reason("Could not read {source}")]
+    Read { source: Inner },
+
+    #[diagnose(transparent)]
+    #[failure("Load {0}")]
+    #[solution("Select another file")]
+    #[details("Technical context")]
+    Load(Inner),
+}
+
+#[test]
+fn transparent_overrides_keep_the_rest_of_the_custom_report() {
+    let error = Context::Read {
+        source: Inner(Cell::new(0)),
+    };
+    assert_eq!(error.reason().as_deref(), Some("Could not read inner"));
+    let Context::Read { source } = &error else {
+        unreachable!()
+    };
+    assert_eq!(source.0.get(), 0);
+
+    let report = error.diagnose();
+    assert_eq!(source.0.get(), 1);
+    assert_eq!(report.code.to_string(), "CUSTOM-010");
+    assert_eq!(report.failure.as_deref(), Some("Custom"));
+    assert_eq!(report.reason.as_deref(), Some("Could not read inner"));
+    assert_eq!(report.details.as_deref(), Some("Hidden"));
+    assert!(!format!("{report:#}").contains("Hidden"));
+
+    let error = Context::Load(Inner(Cell::new(0)));
+    let report = error.diagnose();
+    assert_eq!(report.failure.as_deref(), Some("Load inner"));
+    assert_eq!(report.solution.as_deref(), Some("Select another file"));
+    assert_eq!(report.details.as_deref(), Some("Technical context"));
+    assert!(!format!("{report:#}").contains("Technical context"));
 }

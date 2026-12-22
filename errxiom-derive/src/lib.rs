@@ -259,10 +259,10 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 .iter()
                 .any(|key| attr.path().is_ident(key))
         });
-        if let (true, Some(attr)) = (explicit, local) {
+        if explicit && let Some(attr) = attrs.iter().find(|attr| attr.path().is_ident("code")) {
             return Err(syn::Error::new_spanned(
                 attr,
-                "Transparent variants cannot override diagnostic attributes",
+                "Transparent variants cannot override the error code",
             ));
         }
         if explicit || (transparent_default && local.is_none()) {
@@ -282,11 +282,32 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 quote!(#pattern => #runtime::Diagnose::#method(__errxiom_inner))
             };
             codes.push(forward("code"));
-            failures.push(forward("failure"));
-            reasons.push(forward("reason"));
-            solutions.push(forward("solution"));
-            details.push(quote!(#pattern => #runtime::Diagnose::details(__errxiom_inner).map(::std::borrow::Cow::Owned)));
-            reports.push(forward("diagnose"));
+            let mut overrides = Vec::new();
+            for (name, arms) in [
+                ("failure", &mut failures),
+                ("reason", &mut reasons),
+                ("solution", &mut solutions),
+                ("details", &mut details),
+            ] {
+                if attrs.iter().any(|attr| attr.path().is_ident(name)) {
+                    arms.push(message_arm(variant, &pattern, name)?);
+                    let method = quote::format_ident!("{}", name);
+                    overrides.push(quote!(report.#method = #runtime::Diagnose::#method(self);));
+                } else if name == "details" {
+                    arms.push(quote!(#pattern => #runtime::Diagnose::details(__errxiom_inner).map(::std::borrow::Cow::Owned)));
+                } else {
+                    arms.push(forward(name));
+                }
+            }
+            if overrides.is_empty() {
+                reports.push(forward("diagnose"));
+            } else {
+                reports.push(quote!(#pattern => {
+                    let mut report = #runtime::Diagnose::diagnose(__errxiom_inner);
+                    #(#overrides)*
+                    report
+                }));
+            }
             continue;
         }
         let id = if let Some(code) = attribute::<LitInt>(attrs, "code")? {

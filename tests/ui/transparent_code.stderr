@@ -1,4 +1,4 @@
-error: Transparent variants cannot override diagnostic attributes
+error: Transparent variants cannot override the error code
  --> tests/ui/transparent_code.rs:4:5
   |
 4 |     #[code(1)]
