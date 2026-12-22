@@ -1,0 +1,5 @@
+error: Transparent variants require exactly one field
+ --> tests/ui/transparent_unit.rs:4:5
+  |
+4 |     Empty,
+  |     ^^^^^

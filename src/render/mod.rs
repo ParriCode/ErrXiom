@@ -58,12 +58,23 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
     } else {
         ["ERROR", "Reason", "Solution", "Technical details"]
     };
-    f.write_str(labels[0])?;
+    let mut started = d.error_label;
+    if started {
+        f.write_str(labels[0])?;
+    }
     if !d.code.is_empty() {
-        write!(f, " [{}]", d.code)?;
+        if started {
+            f.write_str(" ")?;
+        }
+        write!(f, "[{}]", d.code)?;
+        started = true;
     }
     if let Some(text) = d.failure {
-        write!(f, " {text}")?;
+        if started {
+            f.write_str(" ")?;
+        }
+        f.write_str(text)?;
+        started = true;
     }
     for (label, text) in [
         (labels[1], d.reason),
@@ -71,7 +82,11 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
         (labels[3], d.details),
     ] {
         if let Some(text) = text {
-            write!(f, "\n\n  {label}\n    {text}")?;
+            if started {
+                f.write_str("\n\n  ")?;
+            }
+            write!(f, "{label}\n    {text}")?;
+            started = true;
         }
     }
     Ok(())
@@ -80,9 +95,16 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
 impl fmt::Display for Compact<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let d = self.0.visible(f.alternate());
-        f.write_str("ERROR")?;
+        let mut started = d.error_label;
+        if started {
+            f.write_str("ERROR")?;
+        }
         if !d.code.is_empty() {
-            f.write_str(" [")?;
+            if started {
+                f.write_str(" ")?;
+            }
+            f.write_str("[")?;
+            started = true;
             if let Some(category) = d.code.category {
                 inline(f, category)?;
                 if d.code.id.is_some() {
@@ -101,7 +123,10 @@ impl fmt::Display for Compact<'_> {
             (" | ", d.details),
         ] {
             if let Some(text) = text {
-                f.write_str(sep)?;
+                if started {
+                    f.write_str(sep)?;
+                }
+                started = true;
                 inline(f, text)?;
             }
         }

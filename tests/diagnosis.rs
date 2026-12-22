@@ -226,3 +226,29 @@ fn message_setters_preserve_visibility_and_original_error() {
         "ERROR [DOC-002] Cannot import note | Unexpected token on line 2 | Check the title | Column 4"
     );
 }
+
+#[test]
+fn logger_supplies_severity_without_leading_separators() {
+    let report = errxiom::Diagnosis::default().error_label_visible(false);
+    assert_eq!(report.to_string(), "");
+    assert_eq!(report.compact().to_string(), "");
+    #[cfg(feature = "color")]
+    assert_eq!(report.colored().to_string(), "");
+    let report = report.details("offset 42");
+    assert_eq!(format!("{report:#}"), "Technical details\n    offset 42");
+    assert_eq!(format!("{:#}", report.compact()), "offset 42");
+    let report = report.failure("Failed").reason("Missing");
+    assert_eq!(report.to_string(), "Failed\n\n  Reason\n    Missing");
+    assert_eq!(report.compact().to_string(), "Failed | Missing");
+    #[cfg(feature = "color")]
+    assert_eq!(
+        report.colored().to_string(),
+        "Failed\n\n  \x1b[33mReason\x1b[0m\n    Missing"
+    );
+    #[cfg(feature = "json")]
+    assert_eq!(
+        report.to_json().unwrap(),
+        report.clone().error_label_visible(true).to_json().unwrap()
+    );
+    assert_eq!(report.hide_all().to_string(), "");
+}

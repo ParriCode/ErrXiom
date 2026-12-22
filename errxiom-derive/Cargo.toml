@@ -1,7 +1,7 @@
 [package]
 name = "errxiom-derive"
 description = "Derive macro for ErrXiom error diagnostics."
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 authors = ["Jose Luis Parrilla Fuentes <theparri@protonmail.com>"]
 license = "0BSD"

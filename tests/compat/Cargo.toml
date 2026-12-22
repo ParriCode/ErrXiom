@@ -1,0 +1,19 @@
+[package]
+name = "compat-consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+# Run the same downstream code against the published runtime and local derive.
+[[bin]]
+name = "compat-consumer"
+path = "../renamed/src/main.rs"
+
+[dependencies]
+diagnostics = { package = "errxiom", version = "=0.2.0" }
+thiserror = "2"
+
+[patch.crates-io]
+errxiom-derive = { path = "../../errxiom-derive" }

@@ -8,9 +8,10 @@ const FAILURE: u8 = 1 << 2;
 const REASON: u8 = 1 << 3;
 const SOLUTION: u8 = 1 << 4;
 const DETAILS: u8 = 1 << 5;
+const ERROR_LABEL: u8 = 1 << 6;
 const DEFAULTS: u8 = CATEGORY | CODE | FAILURE | REASON | SOLUTION;
-const ALL: u8 = DEFAULTS | DETAILS;
-static GLOBAL: AtomicU8 = AtomicU8::new(DEFAULTS);
+const ALL_FIELDS: u8 = DEFAULTS | DETAILS;
+static GLOBAL: AtomicU8 = AtomicU8::new(DEFAULTS | ERROR_LABEL);
 
 /// A set of field overrides. The default inherits all fields.
 /// Use [`configure`] to change the process defaults.
@@ -93,23 +94,29 @@ field!(
     SOLUTION,
     "Show or hide the suggested solution."
 );
+field!(
+    error_label_visible,
+    ERROR_LABEL,
+    "Show or hide the ERROR prefix in text output. Independent of show_all and hide_all."
+);
 field!(verbose, DETAILS, "Show or hide technical details.");
 
 impl Visibility {
     /// Select every field, including technical details.
     pub fn show_all(mut self) -> Self {
-        self.set(ALL, true);
+        self.set(ALL_FIELDS, true);
         self
     }
 
-    /// Hide every field. Text output retains the ERROR label.
+    /// Hide every field. Leave the ERROR label setting unchanged.
     pub fn hide_all(mut self) -> Self {
-        self.set(ALL, false);
+        self.set(ALL_FIELDS, false);
         self
     }
 }
 
 pub(crate) struct Visible<'a> {
+    pub error_label: bool,
     pub code: ErrorCode,
     pub failure: Option<&'a str>,
     pub reason: Option<&'a str>,
@@ -125,7 +132,7 @@ impl Diagnosis {
         self
     }
 
-    /// Hide every field for this diagnosis. Text retains the ERROR label.
+    /// Hide every field for this diagnosis. Leave the ERROR label setting unchanged.
     #[must_use]
     pub fn hide_all(mut self) -> Self {
         self.visibility = self.visibility.hide_all();
@@ -139,6 +146,7 @@ impl Diagnosis {
             .resolve(if requested { global | DETAILS } else { global });
         let show = |field| mask & field != 0;
         Visible {
+            error_label: show(ERROR_LABEL),
             code: ErrorCode {
                 category: self.code.category.filter(|_| show(CATEGORY)),
                 id: self.code.id.filter(|_| show(CODE)),

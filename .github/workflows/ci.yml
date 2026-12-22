@@ -32,3 +32,4 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings -D missing-docs
       - run: cargo +stable run --locked --manifest-path tests/renamed/Cargo.toml
+      - run: cargo +stable run --locked --manifest-path tests/compat/Cargo.toml

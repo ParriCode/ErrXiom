@@ -1,0 +1,5 @@
+error: Transparent variants cannot override diagnostic attributes
+ --> tests/ui/transparent_override.rs:4:5
+  |
+4 |     #[reason("Other")]
+  |     ^^^^^^^^^^^^^^^^^^

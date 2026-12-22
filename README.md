@@ -120,6 +120,18 @@ Both levels support `category_visible`, `code_visible` (numeric ID), `failure_vi
 Each setting affects
 text and structured output. See [field visibility](docs/guide.md#field-visibility).
 
+### Logging
+
+If your logger already prints the severity, hide the `ERROR` prefix.
+
+```rust
+tracing::error!("{}", error.diagnose().error_label_visible(false).compact());
+```
+
+Use `errxiom::configure().error_label_visible(false).apply();` to set the
+process default. A diagnosis can override it. The label is independent of
+`show_all()` and `hide_all()` and only affects text output.
+
 ## Technical details
 
 The quick start uses `#[details("Operation: {a} / {b}")]` to show the operands
@@ -193,6 +205,7 @@ Enable the `json` feature and call `error.diagnose().to_json()?`.
 
 ## Documentation
 
+- [Forward a wrapped error with `#[diagnose(transparent)]`](docs/guide.md#forward-a-wrapped-error)
 - [Fix common compile errors](docs/guide.md#common-compile-errors)
 - [How ErrXiom works and UML class diagram](docs/guide.md#how-it-works)
 - [Define error codes and interpolate fields](docs/guide.md#attribute-reference)

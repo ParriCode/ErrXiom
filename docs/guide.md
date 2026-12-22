@@ -113,6 +113,39 @@ let brief = error.diagnose().hide_all().code_visible(true).failure_visible(true)
 eprintln!("{brief}");
 ```
 
+## Forward a wrapped error
+
+Use `#[diagnose(transparent)]` when a variant wraps an error that already
+implements `Diagnose`. For example, an application can reuse the diagnostic
+from `CliError` and define its own errors alongside it.
+
+```rust
+#[derive(Debug, thiserror::Error, errxiom::Diagnose)]
+#[error(transparent)]
+#[diagnose(transparent)]
+#[category("APP")]
+enum AppError {
+    Cli(#[from] CliError),
+
+    #[error("Missing configuration")]
+    #[code(1)]
+    #[failure("Could not load configuration")]
+    MissingConfig,
+}
+```
+
+`AppError::Cli` forwards each accessor directly. Calling `code()` reads the
+inner code without building a report. Calling `diagnose()` preserves the
+inner report, including custom visibility. Only `MissingConfig` uses `APP`.
+
+On an enum, `#[diagnose(transparent)]` delegates by default. Any variant with
+its own code or message defines its entire diagnostic locally. The enum
+category alone does not disable delegation. To delegate just one variant,
+place `#[diagnose(transparent)]` directly on it instead.
+
+A transparent variant must have exactly one named or unnamed field. Omit
+`code`, `failure`, `reason`, `solution` and `details` on that variant.
+
 ## Common compile errors
 
 `#[derive(Diagnose)]` checks your attributes at compile time.

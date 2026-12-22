@@ -7,10 +7,13 @@ use syn::{Attribute, Data, DeriveInput, Fields, LitInt, LitStr, parse::Parse, pa
 /// Derive diagnostics for an enum with an optional category and optional numeric codes.
 /// Optional failure, reason, solution and details templates accept named fields
 /// (`{name}`) and tuple positions (`{0}`) implementing Display. Double braces
-/// escape literal braces. Only reference values safe for public display.
+/// escape literal braces. Use `#[diagnose(transparent)]` on a single-field
+/// variant to forward all accessors and the full report to its inner error.
+/// On an enum, transparency applies to variants without a code or message.
+/// Only reference values safe for public display.
 #[proc_macro_derive(
     Diagnose,
-    attributes(category, code, failure, reason, solution, details)
+    attributes(category, code, failure, reason, solution, details, diagnose)
 )]
 pub fn derive_diagnose(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -146,6 +149,16 @@ fn message_arm(
         )
     })
 }
+fn transparent(attrs: &[Attribute]) -> syn::Result<bool> {
+    match attribute::<syn::Ident>(attrs, "diagnose")? {
+        None => Ok(false),
+        Some(mode) if mode == "transparent" => Ok(true),
+        Some(mode) => Err(syn::Error::new_spanned(
+            mode,
+            "Expected #[diagnose(transparent)]",
+        )),
+    }
+}
 
 fn validate_placement(input: &DeriveInput, data: &syn::DataEnum) -> syn::Result<()> {
     let mut errors: Option<syn::Error> = None;
@@ -157,6 +170,8 @@ fn validate_placement(input: &DeriveInput, data: &syn::DataEnum) -> syn::Result<
             let expected = match name.to_string().as_str() {
                 "category" => "enum",
                 "code" | "failure" | "reason" | "solution" | "details" => "variant",
+                "diagnose" if matches!(location, "enum" | "variant") => continue,
+                "diagnose" => "enum or variant",
                 _ => continue,
             };
             if location != expected {
@@ -225,16 +240,55 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             quote!(::#ident)
         }
     };
+    let transparent_default = transparent(&input.attrs)?;
     let mut ids = std::collections::HashSet::new();
     let mut codes = Vec::new();
     let mut failures = Vec::new();
     let mut reasons = Vec::new();
     let mut solutions = Vec::new();
     let mut details = Vec::new();
+    let mut reports = Vec::new();
 
     for variant in &data.variants {
         let ident = &variant.ident;
         let attrs = &variant.attrs;
+
+        let explicit = transparent(attrs)?;
+        let local = attrs.iter().find(|attr| {
+            ["code", "failure", "reason", "solution", "details"]
+                .iter()
+                .any(|key| attr.path().is_ident(key))
+        });
+        if let (true, Some(attr)) = (explicit, local) {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "Transparent variants cannot override diagnostic attributes",
+            ));
+        }
+        if explicit || (transparent_default && local.is_none()) {
+            let mut fields = variant.fields.iter();
+            let (Some(field), None) = (fields.next(), fields.next()) else {
+                return Err(syn::Error::new_spanned(
+                    ident,
+                    "Transparent variants require exactly one field",
+                ));
+            };
+            let pattern = match &field.ident {
+                Some(name) => quote!(Self::#ident { #name: __errxiom_inner }),
+                None => quote!(Self::#ident(__errxiom_inner)),
+            };
+            let forward = |method: &str| {
+                let method = quote::format_ident!("{}", method);
+                quote!(#pattern => #runtime::Diagnose::#method(__errxiom_inner))
+            };
+            codes.push(forward("code"));
+            failures.push(forward("failure"));
+            reasons.push(forward("reason"));
+            solutions.push(forward("solution"));
+            details.push(quote!(#pattern => #runtime::Diagnose::details(__errxiom_inner).map(::std::borrow::Cow::Owned)));
+            reports.push(forward("diagnose"));
+            continue;
+        }
         let id = if let Some(code) = attribute::<LitInt>(attrs, "code")? {
             let id = code.base10_parse::<u16>()?;
             if !ids.insert(id) {
@@ -260,8 +314,31 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         failures.push(message_arm(variant, &pattern, "failure")?);
         reasons.push(message_arm(variant, &pattern, "reason")?);
         solutions.push(message_arm(variant, &pattern, "solution")?);
-        details.push(message_arm(variant, &pattern, "details")?);
+        let arm = message_arm(variant, &pattern, "details")?;
+        details.push(arm);
     }
+
+    let all_transparent = reports.len() == data.variants.len();
+    let diagnose = if reports.is_empty() {
+        quote!()
+    } else {
+        if !all_transparent {
+            reports.push(quote!(_ => {
+                let mut report = #runtime::Diagnosis::default();
+                report.code = #runtime::Diagnose::code(self);
+                report.failure = #runtime::Diagnose::failure(self);
+                report.reason = #runtime::Diagnose::reason(self);
+                report.solution = #runtime::Diagnose::solution(self);
+                report.details = #runtime::Diagnose::details(self);
+                report
+            }));
+        }
+        quote! {
+            fn diagnose(&self) -> #runtime::Diagnosis {
+                match self { #(#reports),* }
+            }
+        }
+    };
 
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
@@ -287,6 +364,8 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     match self { #(#details),* };
                 text.map(::std::borrow::Cow::into_owned)
             }
+
+            #diagnose
         }
     })
 }

@@ -18,6 +18,16 @@ fn visibility_is_resolved_per_field_at_render_time() {
     let d = Problem::Missing.diagnose();
     let default = "ERROR [DOC-042] OpenFailed | FileMissing | CheckPath";
     assert_eq!(d.compact().to_string(), default);
+    configure().error_label_visible(false).apply();
+    assert_eq!(
+        d.compact().to_string(),
+        "[DOC-042] OpenFailed | FileMissing | CheckPath"
+    );
+    assert_eq!(
+        d.clone().error_label_visible(true).compact().to_string(),
+        default
+    );
+    configure().error_label_visible(true).apply();
     let partial = d
         .clone()
         .category_visible(false)
