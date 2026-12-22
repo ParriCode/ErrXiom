@@ -143,8 +143,13 @@ its own code or message defines its entire diagnostic locally. The enum
 category alone does not disable delegation. To delegate just one variant,
 place `#[diagnose(transparent)]` directly on it instead.
 
-A transparent variant must have exactly one named or unnamed field. Omit
-`code`, `failure`, `reason`, `solution` and `details` on that variant.
+A transparent variant must have exactly one named or unnamed field whose
+type implements `Diagnose`. An explicit `#[diagnose(transparent)]` on a variant
+can be combined with `failure`, `reason`, `solution` or `details` to replace
+those messages. The inner report keeps its code, visibility and any messages
+you leave unspecified. For example, `#[reason("Could not read {source}")]`
+replaces the reason when the wrapped field is named `source`.
+A transparent variant cannot declare its own `code`.
 
 ## Common compile errors
 
