@@ -1,5 +1,5 @@
 //! Keep process-wide setting changes isolated in a single integration test.
-use errxiom::{Diagnose, Diagnosis, is_verbose, set_verbose};
+use errxiom::{Diagnose, Diagnosis, configure, is_verbose};
 
 #[derive(Debug, thiserror::Error, Diagnose)]
 enum Problem {
@@ -49,7 +49,7 @@ fn instance_overrides_explicit_format_and_global_default() {
     assert_eq!(missing.details, None);
     assert_eq!(hidden.details.as_deref(), Some("offset 42"));
     for global in [false, true, false] {
-        set_verbose(global);
+        configure().verbose(global).apply();
         assert_eq!(is_verbose(), global);
         check(&inherited, global, true);
         check(&hidden, false, false);

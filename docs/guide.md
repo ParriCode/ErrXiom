@@ -89,16 +89,16 @@ eprintln!("{report}");   // Back to the default output.
 ```
 
 To keep details visible every time you use this report, call
-`.details_visible(true)` or its shorthand, `.verbose(true)`.
+`.verbose(true)`.
 Changing the message later keeps that setting.
 
 ```rust
-let report = report.details_visible(true).details("Value exceeds u16::MAX");
+let report = report.verbose(true).details("Value exceeds u16::MAX");
 eprintln!("{report}"); // Includes "Value exceeds u16::MAX".
 ```
 
-`errxiom::set_verbose(true)` enables details process-wide. An explicit
-`.details_visible(false)` on a report takes priority over that default,
+`errxiom::configure().verbose(true).apply()` enables details process-wide. An explicit
+`.verbose(false)` on a report takes priority over that default,
 `{report:#}` and verbose exports. The message remains available in
 `report.details`. If no message was supplied, the section stays absent.
 

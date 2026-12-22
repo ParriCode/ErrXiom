@@ -28,11 +28,6 @@ pub fn configure() -> Visibility {
     Visibility::default()
 }
 
-/// Set the process-wide default for technical details.
-pub fn set_verbose(enabled: bool) {
-    configure().details_visible(enabled).apply();
-}
-
 /// Read the process-wide default for technical details.
 pub fn is_verbose() -> bool {
     GLOBAL.load(Ordering::Relaxed) & DETAILS != 0
@@ -98,8 +93,7 @@ field!(
     SOLUTION,
     "Show or hide the suggested solution."
 );
-field!(details_visible, DETAILS, "Show or hide technical details.");
-field!(verbose, DETAILS, "Alias for `details_visible`.");
+field!(verbose, DETAILS, "Show or hide technical details.");
 
 impl Visibility {
     /// Select every field, including technical details.

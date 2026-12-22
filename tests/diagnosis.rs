@@ -208,7 +208,7 @@ fn message_setters_preserve_visibility_and_original_error() {
         .reason(format!("Unexpected token on line {}", 2))
         .solution("Check the title")
         .details("Column 4")
-        .details_visible(false);
+        .verbose(false);
     assert_eq!(error.reason(), original);
     assert_eq!(error.failure(), None);
     assert_eq!(report.reason.as_deref(), Some("Unexpected token on line 2"));

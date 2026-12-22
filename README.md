@@ -99,7 +99,7 @@ diagnosis to add or replace messages without changing the original error.
 let report = error.diagnose()
     .reason("The number of items is zero.")
     .solution("Add at least one item before calculating the average.")
-    .details_visible(false);
+    .verbose(false);
 eprintln!("{report}");
 ```
 
@@ -116,8 +116,8 @@ eprintln!("{brief}"); // ERROR [001] Could not divide
 ```
 
 Both levels support `category_visible`, `code_visible` (numeric ID), `failure_visible`,
-`reason_visible`, `solution_visible`, `details_visible`, `hide_all()` and `show_all()`.
-`verbose(bool)` is an alias for `details_visible(bool)`. Each setting affects
+`reason_visible`, `solution_visible`, `verbose`, `hide_all()` and `show_all()`.
+Each setting affects
 text and structured output. See [field visibility](docs/guide.md#field-visibility).
 
 ## Technical details
@@ -127,7 +127,7 @@ when verbose output is enabled.
 
 ```rust
 // Globally
-errxiom::set_verbose(true);
+errxiom::configure().verbose(true).apply();
 
 // Or per diagnosis
 eprintln!("{}", error.diagnose().verbose(true));

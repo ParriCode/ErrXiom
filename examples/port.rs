@@ -21,7 +21,9 @@ fn parse_port(input: &str) -> Result<u16, CliError> {
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let input = args.next().unwrap_or_else(|| "8080".into());
-    errxiom::set_verbose(args.any(|arg| arg == "--verbose"));
+    errxiom::configure()
+        .verbose(args.any(|arg| arg == "--verbose"))
+        .apply();
 
     match parse_port(&input) {
         Ok(port) => {

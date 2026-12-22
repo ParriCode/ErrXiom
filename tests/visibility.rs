@@ -22,7 +22,7 @@ fn visibility_is_resolved_per_field_at_render_time() {
         .clone()
         .category_visible(false)
         .reason_visible(true)
-        .details_visible(false);
+        .verbose(false);
     for mask in 0u8..64 {
         let on = |bit: u8| mask & (1u8 << bit) != 0;
         configure()
@@ -31,7 +31,7 @@ fn visibility_is_resolved_per_field_at_render_time() {
             .failure_visible(on(2))
             .reason_visible(on(3))
             .solution_visible(on(4))
-            .details_visible(on(5))
+            .verbose(on(5))
             .apply();
         let fields = [
             "DOC",
@@ -85,7 +85,7 @@ fn visibility_is_resolved_per_field_at_render_time() {
     configure().code_visible(true).apply();
     pending.apply();
     assert_eq!(d.to_string(), "ERROR [042] OpenFailed");
-    configure().show_all().details_visible(false).apply();
+    configure().show_all().verbose(false).apply();
     assert_eq!(d.compact().to_string(), default);
     let minimal = d.hide_all().category_visible(true).solution_visible(true);
     assert_eq!(

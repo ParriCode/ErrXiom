@@ -85,7 +85,7 @@
 //! assert!(format!("{report:#}").contains("NotFound"));
 //! ```
 //!
-//! Set the process default with [`set_verbose`]. An explicit
+//! Set the process default with `configure().verbose(true).apply()`. An explicit
 //! [`Diagnosis::verbose`] overrides that default and even `{:#}` or
 //! `to_*_verbose`. Without an override, those formats request details.
 //!
@@ -104,6 +104,6 @@ mod visibility;
 
 pub use diagnosis::{Diagnose, Diagnosis};
 pub use errorcode::ErrorCode;
-pub use visibility::{Visibility, configure, is_verbose, set_verbose};
+pub use visibility::{Visibility, configure, is_verbose};
 
 pub use errxiom_derive::Diagnose;
