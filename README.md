@@ -24,7 +24,6 @@ Give people a next step and agents a stable code like `MATH-001`. If you use
 ## Quick start
 
 Try this branch with `cargo run --example division -- 10 0`.
-Once 0.3 is published, install it with Cargo.
 
 ```sh
 cargo add errxiom@0.3
