@@ -113,6 +113,21 @@ fn partial_diagnosis_handles_repeated_tuple_fields_and_escaped_braces() {
 }
 
 #[test]
+fn raw_field_accepts_both_placeholder_spellings() {
+    #[derive(Debug, thiserror::Error, errxiom::Diagnose)]
+    enum Input {
+        #[error("invalid type")]
+        #[failure("Invalid {type} ({r#type})")]
+        Invalid { r#type: String },
+    }
+
+    let error = Input::Invalid {
+        r#type: "port".into(),
+    };
+    assert_eq!(error.failure().as_deref(), Some("Invalid port (port)"));
+}
+
+#[test]
 fn absent_sections_leave_only_the_code_until_details_are_requested() {
     let mut d = NoteError::Internal.diagnose();
     assert_eq!(format!("{d:#}"), "ERROR [DOC-003]");

@@ -1,0 +1,23 @@
+error: Unknown field '{path}' on First
+ --> tests/ui/multiple_errors.rs:4:15
+  |
+4 |     #[failure("Missing {path}")]
+  |               ^^^^^^^^^^^^^^^^
+
+error: #[reason] message cannot be empty
+ --> tests/ui/multiple_errors.rs:5:14
+  |
+5 |     #[reason(" ")]
+  |              ^^^
+
+error: Duplicate code 1 in Invalid
+ --> tests/ui/multiple_errors.rs:7:12
+  |
+7 |     #[code(1)]
+  |            ^
+
+error: Transparent variants require exactly one field
+  --> tests/ui/multiple_errors.rs:10:5
+   |
+10 |     Third,
+   |     ^^^^^

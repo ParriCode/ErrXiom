@@ -2,6 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt;
 use syn::{Attribute, Data, DeriveInput, Fields, LitInt, LitStr, parse::Parse, parse_macro_input};
 
 use proc_macro2::TokenStream as Tokens;
@@ -21,7 +22,7 @@ struct MatchArms {
 /// A coded unit variant with a category also defines a typed constant
 /// such as `Self::MATH_001`. The category must form a Rust identifier prefix.
 /// Optional failure, reason, solution and details templates accept named fields
-/// (`{name}`) and tuple positions (`{0}`) implementing Display. Double braces
+/// (`{name}`, including `{type}` or `{r#type}` for `r#type`) and tuple positions (`{0}`) implementing Display. Double braces
 /// escape literal braces. Use `#[diagnose(transparent)]` on a single-field
 /// variant to forward all accessors and the full report to its inner error.
 /// On an enum, transparency applies to variants without a code or message.
@@ -114,7 +115,7 @@ fn message_arm(
                     .enumerate()
                     .find_map(|(i, field)| {
                         let matches = match &field.ident {
-                            Some(ident) => ident == key.as_str(),
+                            Some(ident) => ident == key.as_str() || ident.unraw() == key.as_str(),
                             None => i.to_string() == key,
                         };
                         matches.then_some(i)
@@ -164,6 +165,7 @@ fn message_arm(
         ),
     })
 }
+
 fn transparent(attrs: &[Attribute]) -> syn::Result<bool> {
     match attribute::<syn::Ident>(attrs, "diagnose")? {
         None => Ok(false),
@@ -178,8 +180,8 @@ fn transparent(attrs: &[Attribute]) -> syn::Result<bool> {
 fn validate_placement<'a>(
     input: &DeriveInput,
     data: &'a syn::DataEnum,
-) -> syn::Result<HashSet<&'a syn::Ident>> {
-    let mut errors: Option<syn::Error> = None;
+    errors: &mut Option<syn::Error>,
+) -> HashSet<&'a syn::Ident> {
     let mut check = |attrs: &[Attribute], location: &str| {
         for attr in attrs {
             let Some(name) = attr.path().get_ident() else {
@@ -197,10 +199,7 @@ fn validate_placement<'a>(
                     attr,
                     format!("Place #[{name}] on the {expected}, not on the {location}"),
                 );
-                match &mut errors {
-                    Some(errors) => errors.combine(error),
-                    None => errors = Some(error),
-                }
+                combine(errors, error);
             }
         }
     };
@@ -221,7 +220,22 @@ fn validate_placement<'a>(
             check(&field.attrs, "field");
         }
     }
-    errors.map_or(Ok(names), Err)
+    names
+}
+
+fn combine(errors: &mut Option<syn::Error>, error: syn::Error) {
+    match errors {
+        Some(existing) => existing.combine(error),
+        None => *errors = Some(error),
+    }
+}
+
+struct ExpansionContext<'a> {
+    name: &'a syn::Ident,
+    runtime: Tokens,
+    category: Tokens,
+    category_literal: Option<LitStr>,
+    variant_names: HashSet<&'a syn::Ident>,
 }
 
 fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
@@ -230,7 +244,8 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new_spanned(name, "Diagnose requires an enum"));
     };
-    let variant_names = validate_placement(input, data)?;
+    let mut errors = None;
+    let variant_names = validate_placement(input, data, &mut errors);
     if data.variants.is_empty() {
         return Err(syn::Error::new_spanned(
             name,
@@ -239,13 +254,54 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     }
 
     let category_literal = attribute::<LitStr>(&input.attrs, "category")?;
-
+    let context = ExpansionContext {
+        name,
+        runtime: resolve_runtime(name)?,
+        category: validate_category(category_literal.as_ref())?,
+        category_literal,
+        variant_names,
+    };
     let transparent_default = transparent(&input.attrs)?;
     let mut ids = HashSet::new();
     let mut constants = Tokens::new();
     let mut arms = MatchArms::default();
     let mut has_local = false;
-    let category = match &category_literal {
+
+    for variant in &data.variants {
+        let result = match is_transparent(variant, transparent_default) {
+            Ok(true) => expand_transparent(variant, &context.runtime, &mut arms, &mut errors),
+            Ok(false) => {
+                has_local = true;
+                expand_local(
+                    variant,
+                    &context,
+                    &mut ids,
+                    &mut constants,
+                    &mut arms,
+                    &mut errors,
+                )
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            combine(&mut errors, error);
+        }
+    }
+    // Never emit partial matches when any variant failed validation.
+    if let Some(errors) = errors {
+        return Err(errors);
+    }
+    Ok(generate_impl(
+        input,
+        &context.runtime,
+        constants,
+        arms,
+        has_local,
+    ))
+}
+
+fn validate_category(category_literal: Option<&LitStr>) -> syn::Result<Tokens> {
+    Ok(match category_literal {
         Some(text) if text.value().trim().is_empty() => {
             return Err(syn::Error::new_spanned(text, "Category cannot be empty"));
         }
@@ -257,148 +313,200 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         }
         Some(text) => quote!(::core::option::Option::Some(#text)),
         None => quote!(::core::option::Option::None),
-    };
+    })
+}
 
+fn resolve_runtime(name: &syn::Ident) -> syn::Result<Tokens> {
     // Resolve the dependency name in the consumer's manifest, including aliases.
-    let runtime = match proc_macro_crate::crate_name("errxiom")
-        .map_err(|error| syn::Error::new_spanned(name, error))?
-    {
-        proc_macro_crate::FoundCrate::Itself => quote!(::errxiom),
-        proc_macro_crate::FoundCrate::Name(alias) => {
-            let ident = quote::format_ident!("{}", alias);
-            quote!(::#ident)
-        }
-    };
-
-    for variant in &data.variants {
-        let ident = &variant.ident;
-        let attrs = &variant.attrs;
-
-        let explicit = transparent(attrs)?;
-        let local = attrs.iter().find(|attr| {
-            ["code", "failure", "reason", "solution", "details"]
-                .iter()
-                .any(|key| attr.path().is_ident(key))
-        });
-        if explicit && let Some(attr) = attrs.iter().find(|attr| attr.path().is_ident("code")) {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "Transparent variants cannot override the error code",
-            ));
-        }
-        if explicit || (transparent_default && local.is_none()) {
-            let mut fields = variant.fields.iter();
-            let (Some(field), None) = (fields.next(), fields.next()) else {
-                return Err(syn::Error::new_spanned(
-                    ident,
-                    "Transparent variants require exactly one field",
-                ));
-            };
-            let pattern = match &field.ident {
-                Some(name) => quote!(Self::#ident { #name: __errxiom_inner }),
-                None => quote!(Self::#ident(__errxiom_inner)),
-            };
-            let forward = |method: &str| {
-                let method = quote::format_ident!("{}", method);
-                quote!(#pattern => #runtime::Diagnose::#method(__errxiom_inner),)
-            };
-            arms.codes.extend(forward("code"));
-            let mut overrides = Tokens::new();
-            let mut action = quote!(__errxiom_action);
-            for (name, output) in [
-                ("failure", &mut arms.failures),
-                ("reason", &mut arms.reasons),
-                ("solution", &mut arms.solutions),
-                ("details", &mut arms.details),
-            ] {
-                if attrs.iter().any(|attr| attr.path().is_ident(name)) {
-                    output.extend(message_arm(variant, &pattern, name)?);
-                    if name == "failure" {
-                        action =
-                            quote!(__errxiom_action.or_else(|| #runtime::Diagnose::failure(self)));
-                        continue;
-                    }
-                    let method = quote::format_ident!("{}", name);
-                    overrides.extend(quote! {
-                        if let ::core::option::Option::Some(message) = #runtime::Diagnose::#method(self) {
-                            report = report.#method(message);
-                        }
-                    });
-                } else if name == "details" {
-                    output.extend(quote!(#pattern => #runtime::Diagnose::details(__errxiom_inner).map(::std::borrow::Cow::Owned),));
-                } else {
-                    output.extend(forward(name));
-                }
+    Ok(
+        match proc_macro_crate::crate_name("errxiom")
+            .map_err(|error| syn::Error::new_spanned(name, error))?
+        {
+            proc_macro_crate::FoundCrate::Itself => quote!(::errxiom),
+            proc_macro_crate::FoundCrate::Name(alias) => {
+                let ident = quote::format_ident!("{}", alias);
+                quote!(::#ident)
             }
-            if overrides.is_empty() {
-                arms.reports.extend(quote!(#pattern => #runtime::Diagnose::diagnose_with(__errxiom_inner, #action),));
-            } else {
-                arms.reports.extend(quote!(#pattern => {
+        },
+    )
+}
+
+fn is_transparent(variant: &syn::Variant, transparent_default: bool) -> syn::Result<bool> {
+    let attrs = &variant.attrs;
+    let explicit = transparent(attrs)?;
+    let local = attrs.iter().find(|attr| {
+        ["code", "failure", "reason", "solution", "details"]
+            .iter()
+            .any(|key| attr.path().is_ident(key))
+    });
+    if explicit && let Some(attr) = attrs.iter().find(|attr| attr.path().is_ident("code")) {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "Transparent variants cannot override the error code",
+        ));
+    }
+
+    Ok(explicit || (transparent_default && local.is_none()))
+}
+
+fn append_message(
+    output: &mut Tokens,
+    variant: &syn::Variant,
+    pattern: &Tokens,
+    name: &str,
+    errors: &mut Option<syn::Error>,
+) {
+    match message_arm(variant, pattern, name) {
+        Ok(tokens) => output.extend(tokens),
+        Err(error) => combine(errors, error),
+    }
+}
+
+fn expand_transparent(
+    variant: &syn::Variant,
+    runtime: &Tokens,
+    arms: &mut MatchArms,
+    errors: &mut Option<syn::Error>,
+) -> syn::Result<()> {
+    let ident = &variant.ident;
+    let attrs = &variant.attrs;
+    let mut fields = variant.fields.iter();
+    let (Some(field), None) = (fields.next(), fields.next()) else {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "Transparent variants require exactly one field",
+        ));
+    };
+    let pattern = match &field.ident {
+        Some(name) => quote!(Self::#ident { #name: __errxiom_inner }),
+        None => quote!(Self::#ident(__errxiom_inner)),
+    };
+    let forward = |method: &str| {
+        let method = quote::format_ident!("{}", method);
+        quote!(#pattern => #runtime::Diagnose::#method(__errxiom_inner),)
+    };
+    arms.codes.extend(forward("code"));
+    let mut overrides = Tokens::new();
+    let mut action = quote!(__errxiom_action);
+    for (name, output) in [
+        ("failure", &mut arms.failures),
+        ("reason", &mut arms.reasons),
+        ("solution", &mut arms.solutions),
+        ("details", &mut arms.details),
+    ] {
+        if attrs.iter().any(|attr| attr.path().is_ident(name)) {
+            append_message(output, variant, &pattern, name, errors);
+            if name == "failure" {
+                action = quote!(__errxiom_action.or_else(|| #runtime::Diagnose::failure(self)));
+                continue;
+            }
+            let method = quote::format_ident!("{}", name);
+            overrides.extend(quote! {
+                if let ::core::option::Option::Some(message) = #runtime::Diagnose::#method(self) {
+                    report = report.#method(message);
+                }
+            });
+        } else if name == "details" {
+            output.extend(quote!(#pattern => #runtime::Diagnose::details(__errxiom_inner).map(::std::borrow::Cow::Owned),));
+        } else {
+            output.extend(forward(name));
+        }
+    }
+    if overrides.is_empty() {
+        arms.reports.extend(
+            quote!(#pattern => #runtime::Diagnose::diagnose_with(__errxiom_inner, #action),),
+        );
+    } else {
+        arms.reports.extend(quote!(#pattern => {
                     let mut report = #runtime::Diagnose::diagnose_with(__errxiom_inner, #action);
                     #overrides
                     report
                 },));
-            }
-            continue;
-        }
-
-        has_local = true;
-        let id = if let Some(code) = attribute::<LitInt>(attrs, "code")? {
-            let value = code.base10_parse::<u16>()?;
-            if !ids.insert(value) {
-                return Err(syn::Error::new_spanned(
-                    code,
-                    format!("Duplicate code {value} in {name}"),
-                ));
-            }
-            if let (Some(prefix), Fields::Unit) = (&category_literal, &variant.fields) {
-                let key = format!("{}_{value:03}", prefix.value());
-                let constant = syn::parse_str::<syn::Ident>(&key)
-                    .ok()
-                    .filter(|ident| ident == key.as_str() && !key.starts_with("r#"))
-                    .ok_or_else(|| {
-                        syn::Error::new_spanned(
-                            prefix,
-                            "Category must form a valid Rust constant name",
-                        )
-                    })?;
-                if variant_names.contains(&constant) {
-                    return Err(syn::Error::new_spanned(
-                        code,
-                        format!("Constant {constant} conflicts with a variant"),
-                    ));
-                }
-                let doc = format!("Alias for [`Self::{ident}`].");
-                constants.extend(quote! {
-                    #[doc = #doc]
-                    #[allow(non_upper_case_globals)]
-                    pub const #constant: Self = Self::#ident;
-                });
-            }
-            quote!(::core::option::Option::Some(#value))
-        } else {
-            quote!(::core::option::Option::None)
-        };
-
-        // Match the variant without reading potentially sensitive payloads.
-        let pattern = match &variant.fields {
-            Fields::Unit => quote!(Self::#ident),
-            Fields::Unnamed(_) => quote!(Self::#ident(..)),
-            Fields::Named(_) => quote!(Self::#ident { .. }),
-        };
-        arms.codes.extend(quote! {
-            #pattern => &#runtime::ErrorCode { category: #category, id: #id },
-        });
-        arms.failures
-            .extend(message_arm(variant, &pattern, "failure")?);
-        arms.reasons
-            .extend(message_arm(variant, &pattern, "reason")?);
-        arms.solutions
-            .extend(message_arm(variant, &pattern, "solution")?);
-        arms.details
-            .extend(message_arm(variant, &pattern, "details")?);
     }
 
+    Ok(())
+}
+
+fn expand_local(
+    variant: &syn::Variant,
+    context: &ExpansionContext<'_>,
+    ids: &mut HashSet<u16>,
+    constants: &mut Tokens,
+    arms: &mut MatchArms,
+    errors: &mut Option<syn::Error>,
+) -> syn::Result<()> {
+    let ExpansionContext {
+        name,
+        runtime,
+        category,
+        category_literal,
+        variant_names,
+    } = context;
+    let ident = &variant.ident;
+    let attrs = &variant.attrs;
+    let id = if let Some(code) = attribute::<LitInt>(attrs, "code")? {
+        let value = code.base10_parse::<u16>()?;
+        if !ids.insert(value) {
+            return Err(syn::Error::new_spanned(
+                code,
+                format!("Duplicate code {value} in {name}"),
+            ));
+        }
+        if let (Some(prefix), Fields::Unit) = (category_literal, &variant.fields) {
+            let key = format!("{}_{value:03}", prefix.value());
+            let constant = syn::parse_str::<syn::Ident>(&key)
+                .ok()
+                .filter(|ident| ident == key.as_str() && !key.starts_with("r#"))
+                .ok_or_else(|| {
+                    syn::Error::new_spanned(prefix, "Category must form a valid Rust constant name")
+                })?;
+            if variant_names.contains(&constant) {
+                return Err(syn::Error::new_spanned(
+                    code,
+                    format!("Constant {constant} conflicts with a variant"),
+                ));
+            }
+            let doc = format!("Alias for [`Self::{ident}`].");
+            constants.extend(quote! {
+                #[doc = #doc]
+                #[allow(non_upper_case_globals)]
+                pub const #constant: Self = Self::#ident;
+            });
+        }
+        quote!(::core::option::Option::Some(#value))
+    } else {
+        quote!(::core::option::Option::None)
+    };
+
+    // Match the variant without reading potentially sensitive payloads.
+    let pattern = match &variant.fields {
+        Fields::Unit => quote!(Self::#ident),
+        Fields::Unnamed(_) => quote!(Self::#ident(..)),
+        Fields::Named(_) => quote!(Self::#ident { .. }),
+    };
+    arms.codes.extend(quote! {
+        #pattern => &#runtime::ErrorCode { category: #category, id: #id },
+    });
+
+    for (name, output) in [
+        ("failure", &mut arms.failures),
+        ("reason", &mut arms.reasons),
+        ("solution", &mut arms.solutions),
+        ("details", &mut arms.details),
+    ] {
+        append_message(output, variant, &pattern, name, errors);
+    }
+    Ok(())
+}
+
+fn generate_impl(
+    input: &DeriveInput,
+    runtime: &Tokens,
+    constants: Tokens,
+    arms: MatchArms,
+    has_local: bool,
+) -> Tokens {
+    let name = &input.ident;
     let MatchArms {
         codes,
         failures,
@@ -429,7 +537,7 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             }
         }
     });
-    Ok(quote! {
+    quote! {
         #catalog
         impl #impl_generics #runtime::Diagnose for #name #ty_generics #where_clause {
             fn code(&self) -> &'static #runtime::ErrorCode {
@@ -462,5 +570,5 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 match self { #reports }
             }
         }
-    })
+    }
 }
