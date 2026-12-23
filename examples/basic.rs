@@ -1,44 +1,30 @@
-//! Compare the original error with both display modes of one diagnosis.
+//! Two operations share one catalog entry. Neither knows the output mode.
+mod support;
+use errxiom::{Diagnose, ResultExt};
+use support::{MathError, divide};
 
-use errxiom::Diagnose;
-use std::io;
-use thiserror::Error;
+fn average(total: u32, count: u32) -> errxiom::Result<f64> {
+    divide(total, count).context_as(MathError::MATH_001, "Could not calculate the average")
+}
 
-#[derive(Debug, Error, Diagnose)]
-#[category("GIT")]
-enum GitError {
-    #[code(1)]
-    #[error("Repository lookup failed: {source}")]
-    #[failure("Could not register repository '{name}'")]
-    #[reason("The specified directory does not exist.")]
-    #[solution("Check the directory path and try again.")]
-    RepositoryNotFound {
-        name: String,
-        #[source]
-        source: io::Error,
-    },
-
-    #[code(2)]
-    #[error("Invalid revision")]
-    InvalidRevision,
+fn speed(distance: u32, seconds: u32) -> errxiom::Result<f64> {
+    divide(distance, seconds).context_as(MathError::MATH_001, "Could not calculate the speed")
 }
 
 fn main() {
-    // Simulate a missing directory without touching the filesystem.
-    let source = io::Error::new(io::ErrorKind::NotFound, "directory missing");
-    let error = GitError::RepositoryNotFound {
-        name: "backend".into(),
-        source,
-    };
-    let mut diagnosis = error.diagnose();
-
-    // Only the error kind is safe to share here. A real source may contain paths.
-    if let GitError::RepositoryNotFound { source, .. } = &error {
-        diagnosis.details = Some(format!("Filesystem error kind: {:?}", source.kind()));
+    // Compare the default action with two operation-specific actions.
+    println!("{}", MathError::DivisionByZero.diagnose());
+    for result in [average(10, 0), speed(100, 0)] {
+        if let Err(error) = result {
+            println!("{}", error);
+        }
     }
-
-    println!("Original error\n{error}");
-    println!("\nNormal\n{diagnosis}");
-    println!("\nVerbose\n{diagnosis:#}");
-    println!("\nCode only\n{}", GitError::InvalidRevision.diagnose());
+    // Editing one diagnosis leaves the catalog entry intact.
+    let input = MathError::InvalidOperands
+        .diagnose()
+        .failure("Could not read the sample")
+        .reason("The sample is empty.")
+        .solution("Provide two integers.")
+        .details("No operands supplied.");
+    println!("{input:#}");
 }

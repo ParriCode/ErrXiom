@@ -3,7 +3,6 @@
 [![Rust CI](https://github.com/ParriCode/ErrXiom/actions/workflows/ci.yml/badge.svg)](https://github.com/ParriCode/ErrXiom/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-0BSD-blue)
 
-
 ErrXiom turns Rust errors into diagnostics that explain **what failed**,
 **why it failed**, and **how to fix it**.
 
@@ -17,33 +16,25 @@ ERROR [MATH-001] Could not divide
     Use a non-zero divisor.
 ```
 
-Run `cargo run --quiet --example basic` from this checkout to compare the
-original error, normal output, verbose output and a code-only message.
-
 ## Why ErrXiom?
 
-Use ErrXiom when a CLI user needs a next step or an AI agent needs a stable
-error code. For example, an agent can use `MATH-001` to ask for a different
-divisor before retrying, even if you change the wording of the message.
-
-ErrXiom is designed to work alongside `thiserror` in your application's error
-chain. Use `#[derive(Debug, thiserror::Error, errxiom::Diagnose)]` on the same
-enum to keep your error messages and sources while adding recovery advice
-and structured output.
+Give people a next step and agents a stable code like `MATH-001`. If you use
+`thiserror`, derive `Diagnose` alongside `thiserror::Error` on the same enum.
 
 ## Quick start
 
-From your Rust project directory, add [ErrXiom](https://crates.io/crates/errxiom) with Cargo.
+Try this branch with `cargo run --example division -- 10 0`.
+Once 0.3 is published, install it with Cargo.
 
 ```sh
-cargo add errxiom
+cargo add errxiom@0.3
 ```
 
 Copy this into `src/main.rs` and run `cargo run` to print the message above.
 
 ```rust
-use errxiom::Diagnose;
-use std::fmt;
+use errxiom::{Diagnose, ResultExt};
+use std::{fmt, process::ExitCode};
 
 #[derive(Debug, Diagnose)]
 #[category("MATH")]
@@ -52,8 +43,7 @@ enum MathError {
     #[failure("Could not divide")]
     #[reason("Cannot divide by zero.")]
     #[solution("Use a non-zero divisor.")]
-    #[details("Operation: {a} / {b}")]
-    DivisionByZero { a: i32, b: i32 },
+    DivisionByZero,
 }
 
 impl fmt::Display for MathError {
@@ -64,115 +54,53 @@ impl fmt::Display for MathError {
 
 impl std::error::Error for MathError {}
 
-fn divide(a: i32, b: i32) -> Result<i32, MathError> {
-    if b == 0 {
-        return Err(MathError::DivisionByZero { a, b });
-    }
-    Ok(a / b)
+fn divide(a: u32, b: u32) -> Result<u32, MathError> {
+    a.checked_div(b).ok_or(MathError::DivisionByZero)
 }
 
-fn main() {
-    if let Err(error) = divide(10, 0) {
-        eprintln!("{}", error.diagnose());
+fn main() -> ExitCode {
+    match divide(10, 0).diagnose() {
+        Ok(value) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
     }
 }
 ```
 
-All ErrXiom attributes are optional. Choose a category for the enum and
-a numeric code for each variant independently. Omitted IDs stay absent.
+## Add context to a Result
 
-| Enum attribute | Variant attribute | Header |
-| --- | --- | --- |
-| `#[category("MATH")]` | `#[code(1)]` | `ERROR [MATH-001]` |
-| `#[category("MATH")]` | — | `ERROR [MATH]` |
-| — | `#[code(1)]` | `ERROR [001]` |
-| — | — | `ERROR` |
-
-Guidance works with any header. Only interpolate values safe to share.
-
-## Customize a message
-
-Use `.failure(...)`, `.reason(...)`, `.solution(...)` and `.details(...)` on a
-diagnosis to add or replace messages without changing the original error.
+When computing an average, keep the same code, reason and solution.
+Use `.context_as()` to supply the first line directly.
 
 ```rust
-let report = error.diagnose()
-    .reason("The number of items is zero.")
-    .solution("Add at least one item before calculating the average.")
-    .verbose(false);
-eprintln!("{report}");
+fn average(total: u32, count: u32) -> errxiom::Result<u32> {
+    divide(total, count)
+        .context_as(MathError::MATH_001, "Could not calculate the average")
+}
 ```
-
-## Choose which fields to show
-
-By default, ErrXiom shows every supplied field except technical details.
-Set process defaults once at startup or override them on a single diagnosis.
-
-```rust
-errxiom::configure().reason_visible(false).solution_visible(false).apply();
-
-let brief = error.diagnose().hide_all().code_visible(true).failure_visible(true);
-eprintln!("{brief}"); // ERROR [001] Could not divide
-```
-
-Both levels support `category_visible`, `code_visible` (numeric ID), `failure_visible`,
-`reason_visible`, `solution_visible`, `verbose`, `hide_all()` and `show_all()`.
-Each setting affects
-text and structured output. See [field visibility](docs/guide.md#field-visibility).
-
-### Logging
-
-If your logger already prints the severity, hide the `ERROR` prefix.
-
-```rust
-tracing::error!("{}", error.diagnose().error_label_visible(false).compact());
-```
-
-Use `errxiom::configure().error_label_visible(false).apply();` to set the
-process default. A diagnosis can override it. The label is independent of
-`show_all()` and `hide_all()` and only affects text output.
-
-## Technical details
-
-The quick start uses `#[details("Operation: {a} / {b}")]` to show the operands
-when verbose output is enabled.
-
-```rust
-// Globally
-errxiom::configure().verbose(true).apply();
-
-// Or per diagnosis
-eprintln!("{}", error.diagnose().verbose(true));
-```
-
-> On servers, set global defaults once at startup. Changing them during a
-> request can affect other requests. Use `.verbose(enabled)` per diagnosis.
 
 ```text
-  Technical details
-    Operation: 10 / 0
+ERROR [MATH-001] Could not calculate the average
 ```
 
-See [detail visibility](docs/guide.md#detail-visibility).
+For dynamic messages, `.context(errxiom::lfmt!("Could not read {name}"))`
+formats the text only on failure. The same works with `.context_as()`.
 
-## Choose an output
+For errors from other libraries, use [`.diagnose_as()` or `.context()` directly](docs/guide.md#typed-catalog-and-diagnostics).
 
-| Use case | Rust expression | Cargo feature |
-| --- | --- | --- |
-| Standard CLI error | `eprintln!("{diagnosis}")` | Built in |
-| Include technical details you supplied | `eprintln!("{diagnosis:#}")` | Built in |
-| One line per error | `eprintln!("{}", diagnosis.compact())` | Built in |
-| ANSI terminal | `eprintln!("{}", diagnosis.colored())` | `color` |
-| Machine-readable output | `diagnosis.to_json()?` | `json` |
+> **Privacy:** `ResultExt` captures the original error type and message.
+> [Verbose output](docs/guide.md#detail-visibility) can reveal both.
+> Rust's `Debug` can print hidden fields even with `.verbose(false)`,
+> including when `main` returns `Err`.
 
-Your application decides where to write the result. For a CLI that pipes
-data to another command, send diagnostics to stderr and keep stdout for data.
+## Structured output for agents
 
-### Structured output for agents
-
-Enable the `toon` feature and call `error.diagnose().to_toon()?` to get
-the same division error as TOON. An agent can read `code` and `solution`
-directly. Hidden details appear as `null`.
+Enable the `toon` feature and call `error.to_toon()?` to export the division error.
 
 ```text
 code: MATH-001
@@ -182,37 +110,21 @@ failure: Could not divide
 reason: Cannot divide by zero.
 solution: Use a non-zero divisor.
 details: null
+source_type: null
+source_message: null
 ```
 
-<details>
-<summary>Show the same diagnosis as JSON</summary>
-
-Enable the `json` feature and call `error.diagnose().to_json()?`.
-
-```json
-{
-  "code": "MATH-001",
-  "category": "MATH",
-  "id": 1,
-  "failure": "Could not divide",
-  "reason": "Cannot divide by zero.",
-  "solution": "Use a non-zero divisor.",
-  "details": null
-}
-```
-
-</details>
+[Other output formats](docs/guide.md#output-formats) include JSON, CSV, TOML and XML.
 
 ## Documentation
 
-- [Forward a wrapped error with `#[diagnose(transparent)]`](docs/guide.md#forward-a-wrapped-error)
-- [Fix common compile errors](docs/guide.md#common-compile-errors)
-- [How ErrXiom works and UML class diagram](docs/guide.md#how-it-works)
-- [Define error codes and interpolate fields](docs/guide.md#attribute-reference)
-- [Customize a diagnosis for a command](docs/guide.md#add-context-at-the-command-boundary)
-- [Compare text, JSON, CSV, TOML, TOON and XML](docs/guide.md#output-formats)
-- [Run the format examples](examples/formats.rs) with `cargo run --example formats --all-features`.
-- Build the API reference locally with `cargo doc --all-features --no-deps --open`.
+- [Guide](docs/guide.md) · [Migration from 0.2](docs/guide.md#migrating-from-02)
+- [Common compile errors](docs/guide.md#common-compile-errors)
+- [Runnable examples](examples/)
+
+## Contributing
+
+Contributions and feedback are welcome! Feel free to open an issue to report a bug or suggest an improvement, or submit a pull request.
 
 ## Author and license
 

@@ -1,37 +1,37 @@
-use errxiom::Diagnose;
-use std::{env, num::ParseIntError, process::ExitCode};
+use errxiom::{Diagnose, ResultExt};
+use std::{env, process::ExitCode};
 use thiserror::Error;
 
 #[derive(Debug, Error, Diagnose)]
 #[category("CLI")]
 enum CliError {
     #[code(1)]
-    #[error("Invalid port: {0}")]
+    #[error("Invalid port")]
     #[failure("Could not set the server port")]
     #[reason("The port must be a whole number between 0 and 65535.")]
     #[solution("Try a port such as 8080.")]
-    #[details("Invalid port: {0}")]
-    InvalidPort(#[from] ParseIntError),
+    #[details("Invalid port: expected an unsigned 16-bit integer.")]
+    InvalidPort,
 }
 
-fn parse_port(input: &str) -> Result<u16, CliError> {
-    Ok(input.parse()?)
+fn parse_port(input: &str) -> errxiom::Result<u16> {
+    input.parse().diagnose_as(CliError::CLI_001)
 }
 
 fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
-    let input = args.next().unwrap_or_else(|| "8080".into());
-    errxiom::configure()
-        .verbose(args.any(|arg| arg == "--verbose"))
-        .apply();
-
-    match parse_port(&input) {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
+    let input = args
+        .iter()
+        .find(|a| *a != "-v" && *a != "--verbose")
+        .map_or("8080", String::as_str);
+    match parse_port(input) {
         Ok(port) => {
             println!("Selected port {port}");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("{}", error.diagnose());
+            eprintln!("{}", error.verbose(verbose));
             ExitCode::FAILURE
         }
     }
