@@ -70,10 +70,7 @@
 //! }
 //!
 //! fn launch(result: io::Result<()>) -> errxiom::Result<()> {
-//!     result.or_else(|cause| {
-//!         let entry = classify(cause.kind(), true);
-//!         Err(cause).context_as(entry, "Could not start the tool")
-//!     })
+//!     result.context_by(|cause| classify(cause.kind(), true), "Could not start the tool")
 //! }
 //! let error = launch(Err(ErrorKind::NotFound.into())).unwrap_err();
 //! assert_eq!(error.code.to_string(), "IO-002");

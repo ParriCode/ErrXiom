@@ -235,7 +235,9 @@ fn combined_context_skips_interpolated_failure_even_through_delegation() {
     let calls = std::rc::Rc::new(Cell::new(0));
     let entry = || Wrapper::Read(Entry::Open(Count(calls.clone())));
     let failed = || Err::<(), _>(io::Error::other("original"));
-    let d = failed().context_as(entry(), "Import failed").unwrap_err();
+    let d = failed()
+        .context_by(|_| entry(), "Import failed")
+        .unwrap_err();
     assert_eq!(d.failure.as_deref(), Some("Import failed"));
     assert_eq!(d.reason.as_deref(), Some("Missing file"));
     assert_eq!(d.solution.as_deref(), Some("Restore it"));

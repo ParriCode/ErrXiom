@@ -48,11 +48,23 @@ pub trait ResultExt<T, E> {
     /// Select guidance from another error or catalog constant.
     fn diagnose_as(self, entry: impl Diagnose) -> Result<T>;
 
+    /// Select guidance once on failure. The selector borrows the original
+    /// error so its type and message remain available for source capture.
+    fn diagnose_by<D: Diagnose>(self, select: impl FnOnce(&E) -> D) -> Result<T>;
+
     /// Select guidance and replace the action before formatting the default failure.
     fn context_as(self, entry: impl Diagnose, action: impl Into<Cow<'static, str>>) -> Result<T>;
 
+    /// Select guidance on failure and replace its action. Use [`crate::lfmt!`]
+    /// to defer formatting. Derived entries skip their default failure template.
+    fn context_by<D: Diagnose>(
+        self,
+        select: impl FnOnce(&E) -> D,
+        action: impl Into<Cow<'static, str>>,
+    ) -> Result<T>;
+
     /// Set the failed action, keeping any existing diagnosis.
-    /// Both context methods accept literals, owned strings and [`crate::lfmt!`].
+    /// All context methods accept literals, owned strings and [`crate::lfmt!`].
     fn context(self, action: impl Into<Cow<'static, str>>) -> Result<T>;
 }
 
@@ -102,11 +114,29 @@ impl<T, E: Error + 'static> ResultExt<T, E> for std::result::Result<T, E> {
     }
 
     fn diagnose_as(self, entry: impl Diagnose) -> Result<T> {
-        self.map_err(|error| classify(error, entry.diagnose()))
+        self.diagnose_by(|_| entry)
+    }
+
+    fn diagnose_by<D: Diagnose>(self, select: impl FnOnce(&E) -> D) -> Result<T> {
+        self.map_err(|error| {
+            let diagnosis = select(&error).diagnose();
+            classify(error, diagnosis)
+        })
     }
 
     fn context_as(self, entry: impl Diagnose, action: impl Into<Cow<'static, str>>) -> Result<T> {
-        self.map_err(|error| classify(error, entry.diagnose_with(Some(action.into()))))
+        self.context_by(|_| entry, action)
+    }
+
+    fn context_by<D: Diagnose>(
+        self,
+        select: impl FnOnce(&E) -> D,
+        action: impl Into<Cow<'static, str>>,
+    ) -> Result<T> {
+        self.map_err(|error| {
+            let diagnosis = select(&error).diagnose_with(Some(action.into()));
+            classify(error, diagnosis)
+        })
     }
 
     fn context(self, action: impl Into<Cow<'static, str>>) -> Result<T> {
