@@ -1,0 +1,5 @@
+error: Category must form a valid Rust constant name
+ --> tests/ui/catalog_category.rs:2:12
+  |
+2 | #[category("FILE-IO")]
+  |            ^^^^^^^^^

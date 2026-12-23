@@ -1,11 +1,13 @@
-//! Keep process-wide setting changes isolated in a single integration test.
-use errxiom::{Diagnose, Diagnosis, configure, is_verbose};
+//! Verify local detail policy across terminal and machine output.
+use errxiom::{Diagnose, Diagnosis, ResultExt};
 
 #[derive(Debug, thiserror::Error, Diagnose)]
+#[category("INPUT")]
 enum Problem {
+    #[code(1)]
     #[error("bad input")]
-    #[details("offset {offset}")]
-    Invalid { offset: usize },
+    #[details("offset 42")]
+    Invalid,
     #[error("missing")]
     Missing,
 }
@@ -13,6 +15,7 @@ enum Problem {
 fn check(d: &Diagnosis, normal: bool, requested: bool) {
     let verify = |text: String, expected| {
         assert_eq!(text.contains("offset 42"), expected, "{text}");
+        assert_eq!(text.contains("bad input"), expected, "{text}");
     };
     verify(d.to_string(), normal);
     verify(format!("{d:#}"), requested);
@@ -40,21 +43,36 @@ fn check(d: &Diagnosis, normal: bool, requested: bool) {
 }
 
 #[test]
-fn instance_overrides_explicit_format_and_global_default() {
-    assert!(!is_verbose());
-    let inherited = Problem::Invalid { offset: 42 }.diagnose();
-    let hidden = inherited.clone().verbose(false);
-    let shown = inherited.clone().verbose(true);
-    let missing = Problem::Missing.diagnose().verbose(true);
-    assert_eq!(missing.details, None);
-    assert_eq!(hidden.details.as_deref(), Some("offset 42"));
-    for global in [false, true, false] {
-        configure().verbose(global).apply();
-        assert_eq!(is_verbose(), global);
-        check(&inherited, global, true);
-        check(&hidden, false, false);
-        check(&shown, true, true);
-        assert_eq!(format!("{missing:#}"), "ERROR");
-        assert_eq!(missing.compact().to_string(), "ERROR");
-    }
+fn explicit_visibility_is_local_and_overrides_format_requests() {
+    let error = Err::<(), _>(Problem::Invalid)
+        .diagnose_as(Problem::INPUT_001)
+        .context("Read failed")
+        .unwrap_err();
+    let hidden = error.clone().verbose(false);
+    let shown = error.clone().verbose(true);
+    assert_eq!(hidden.detail_text(), Some("offset 42"));
+    check(&hidden, false, false);
+    check(&shown, true, true);
+    check(&error, false, true);
+    let missing = Problem::Missing
+        .diagnose()
+        .category_visible(false)
+        .verbose(true);
+    assert_eq!(missing.detail_text(), None);
+    assert_eq!(format!("{missing:#}"), "ERROR");
+    assert_eq!(missing.compact().to_string(), "ERROR");
+}
+
+#[test]
+fn reclassification_preserves_source_suppression() {
+    let hidden = Err::<(), _>(Problem::Invalid)
+        .context("Failed")
+        .unwrap_err()
+        .source_visible(false);
+    let d = Err::<(), _>(hidden)
+        .diagnose_as(Problem::INPUT_001)
+        .unwrap_err();
+    assert!(format!("{d:#}").contains("offset 42"));
+    assert!(!format!("{d:#}").contains("bad input"));
+    assert_eq!(d.captured_source().unwrap().message, "bad input");
 }
