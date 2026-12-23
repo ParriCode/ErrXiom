@@ -1,5 +1,5 @@
 //! Exercise the public derive and display APIs as a downstream application.
-use errxiom::Diagnose;
+use errxiom::{Diagnose, ResultExt};
 use std::{borrow::Cow, error::Error, io};
 use thiserror::Error;
 
@@ -117,7 +117,7 @@ fn absent_sections_leave_only_the_code_until_details_are_requested() {
     let mut d = NoteError::Internal.diagnose();
     assert_eq!(format!("{d:#}"), "ERROR [DOC-003]");
     assert_eq!(d.compact().to_string(), "ERROR [DOC-003]");
-    d.details = Some("NotFound".into());
+    d = d.details("NotFound");
     assert_eq!(d.to_string(), "ERROR [DOC-003]");
     assert_eq!(
         format!("{d:#}"),
@@ -137,7 +137,7 @@ fn compact_escapes_control_characters_in_interpolated_paths() {
 #[test]
 fn ansi_labels_are_opt_in_and_respect_verbosity() {
     let mut d = missing("Guide.md").diagnose();
-    d.details = Some("NotFound".into());
+    d = d.details("NotFound");
     assert!(!d.to_string().contains('\x1b'));
     let normal = d.colored().to_string();
     assert!(normal.contains("\x1b["));
@@ -251,4 +251,18 @@ fn logger_supplies_severity_without_leading_separators() {
         report.clone().error_label_visible(true).to_json().unwrap()
     );
     assert_eq!(report.hide_all().to_string(), "");
+}
+
+#[test]
+fn catalog_context_keeps_the_original_typed_error_private() {
+    let source = missing("private_marker");
+    let report = Err::<(), _>(source)
+        .diagnose_as(NoteError::DOC_003)
+        .context("Could not load notes".to_owned())
+        .unwrap_err();
+    assert!(report.source().is_none());
+    let d = report.source_visible(false);
+    assert_eq!(d.to_string(), "ERROR [DOC-003] Could not load notes");
+    assert_eq!(format!("{d:#}"), d.to_string());
+    assert!(d.reason.is_none() && d.solution.is_none() && d.detail_text().is_none());
 }

@@ -28,6 +28,8 @@ dependencies = [
 [[package]]
 name = "errxiom-derive"
 version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73d5cfefa676e8a2be4a73b16fd9af9ea1559f9a9ba91da08c72de6cf7be9aa5"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

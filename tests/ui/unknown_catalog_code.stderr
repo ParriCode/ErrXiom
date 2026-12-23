@@ -1,0 +1,8 @@
+error[E0599]: no variant, associated function, or constant named `MATH_999` found for enum `MathError` in the current scope
+  --> tests/ui/unknown_catalog_code.rs:11:24
+   |
+ 3 | enum MathError {
+   | -------------- variant, associated function, or constant `MATH_999` not found for this enum
+...
+11 |     let _ = MathError::MATH_999;
+   |                        ^^^^^^^^ variant, associated function, or constant not found in `MathError`

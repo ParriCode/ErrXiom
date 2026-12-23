@@ -1,5 +1,5 @@
-//! Isolate global changes in a dedicated test process.
-use errxiom::{Diagnose, configure};
+//! Visibility belongs to one diagnosis, including all exported views.
+use errxiom::{Diagnose, ResultExt};
 
 #[derive(Debug, thiserror::Error, Diagnose)]
 #[category("DOC")]
@@ -15,34 +15,32 @@ enum Problem {
 
 #[test]
 fn visibility_is_resolved_per_field_at_render_time() {
-    let d = Problem::Missing.diagnose();
+    let d = Err::<(), _>(Problem::Missing)
+        .diagnose_as(Problem::DOC_042)
+        .context("OpenFailed")
+        .unwrap_err();
     let default = "ERROR [DOC-042] OpenFailed | FileMissing | CheckPath";
     assert_eq!(d.compact().to_string(), default);
-    configure().error_label_visible(false).apply();
+    let unlabeled = d.clone().error_label_visible(false);
     assert_eq!(
-        d.compact().to_string(),
+        unlabeled.compact().to_string(),
         "[DOC-042] OpenFailed | FileMissing | CheckPath"
     );
     assert_eq!(
         d.clone().error_label_visible(true).compact().to_string(),
         default
     );
-    configure().error_label_visible(true).apply();
-    let partial = d
-        .clone()
-        .category_visible(false)
-        .reason_visible(true)
-        .verbose(false);
-    for mask in 0u8..64 {
+    for mask in 0u8..128 {
         let on = |bit: u8| mask & (1u8 << bit) != 0;
-        configure()
+        let d = d
+            .clone()
             .category_visible(on(0))
             .code_visible(on(1))
             .failure_visible(on(2))
             .reason_visible(on(3))
             .solution_visible(on(4))
             .verbose(on(5))
-            .apply();
+            .source_visible(on(6));
         let fields = [
             "DOC",
             "042",
@@ -50,6 +48,7 @@ fn visibility_is_resolved_per_field_at_render_time() {
             "FileMissing",
             "CheckPath",
             "FileLookup",
+            "bad input",
         ];
         let check = |text: String| {
             for (i, token) in fields.iter().enumerate() {
@@ -78,6 +77,10 @@ fn visibility_is_resolved_per_field_at_render_time() {
         #[cfg(feature = "toon")]
         check(d.to_toon().unwrap());
 
+        let partial = d
+            .category_visible(false)
+            .reason_visible(true)
+            .verbose(false);
         let text = format!("{partial:#}");
         assert!(!text.contains("DOC") && !text.contains("FileLookup"));
         assert!(text.contains("FileMissing"));
@@ -85,17 +88,19 @@ fn visibility_is_resolved_per_field_at_render_time() {
         assert_eq!(text.contains("OpenFailed"), on(2));
         assert_eq!(text.contains("CheckPath"), on(4));
     }
-    configure().hide_all().apply();
-    assert_eq!(d.to_string(), "ERROR");
+    let hidden = d.clone().hide_all();
+    assert_eq!(hidden.to_string(), "ERROR");
     assert_eq!(
-        d.clone().show_all().compact().to_string(),
-        format!("{default} | FileLookup")
+        hidden.clone().show_all().compact().to_string(),
+        format!(
+            "{default} | FileLookup | {}: bad input",
+            std::any::type_name::<Problem>()
+        )
     );
-    let pending = configure().failure_visible(true);
-    configure().code_visible(true).apply();
-    pending.apply();
-    assert_eq!(d.to_string(), "ERROR [042] OpenFailed");
-    configure().show_all().verbose(false).apply();
+    assert_eq!(
+        hidden.failure_visible(true).code_visible(true).to_string(),
+        "ERROR [042] OpenFailed"
+    );
     assert_eq!(d.compact().to_string(), default);
     let minimal = d.hide_all().category_visible(true).solution_visible(true);
     assert_eq!(

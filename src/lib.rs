@@ -29,6 +29,59 @@
 //! [`Diagnosis`] before printing or exporting it. Only interpolate public
 //! values. Normal output includes every field referenced in a message.
 //!
+//! # Attach an action to a failure
+//!
+//! [`ResultExt`] captures the error type and Display text on failure.
+//! Verbose output can expose private data. Use `.source_visible(false)` to suppress it.
+//! Propagate it with `?` and render it at the output boundary.
+//! Use the operation and the typed cause to select recovery advice.
+//!
+//! ```
+//! use errxiom::{Diagnose, ResultExt};
+//! use std::io::{self, ErrorKind};
+//!
+//! #[derive(Debug, thiserror::Error, Diagnose)]
+//! #[category("IO")]
+//! enum Access {
+//!     #[code(1)]
+//!     #[error("directory missing")]
+//!     #[solution("Check the directory path.")]
+//!     Directory,
+//!     #[code(2)]
+//!     #[error("executable missing")]
+//!     #[solution("Check the installation and PATH.")]
+//!     Executable,
+//!     #[code(3)]
+//!     #[error("permission denied")]
+//!     #[solution("Check access permissions.")]
+//!     Denied,
+//!     #[code(4)]
+//!     #[error("I/O failure")]
+//!     Other,
+//! }
+//!
+//! fn classify(kind: ErrorKind, launching: bool) -> Access {
+//!     match kind {
+//!         ErrorKind::NotFound if launching => Access::IO_002,
+//!         ErrorKind::NotFound => Access::IO_001,
+//!         ErrorKind::PermissionDenied => Access::IO_003,
+//!         _ => Access::IO_004,
+//!     }
+//! }
+//!
+//! fn launch(result: io::Result<()>) -> errxiom::Result<()> {
+//!     result.or_else(|cause| {
+//!         let entry = classify(cause.kind(), true);
+//!         Err(cause).context_as(entry, "Could not start the tool")
+//!     })
+//! }
+//! let error = launch(Err(ErrorKind::NotFound.into())).unwrap_err();
+//! assert_eq!(error.code.to_string(), "IO-002");
+//! assert_eq!(classify(ErrorKind::NotFound, false).code().id, Some(1));
+//! assert_eq!(classify(ErrorKind::PermissionDenied, true).code().id, Some(3));
+//! assert_eq!(classify(ErrorKind::Other, false).code().id, Some(4));
+//! ```
+//!
 //! # Customize messages
 //!
 //! [`Diagnosis::failure`], [`Diagnosis::reason`], [`Diagnosis::solution`] and
@@ -37,8 +90,8 @@
 //!
 //! # Select visible fields
 //!
-//! [`configure`] changes process defaults when [`Visibility::apply`] is called.
-//! All supplied fields except details are visible initially. Per-diagnosis
+//! Each diagnosis controls its own output.
+//! All supplied fields except details and source are visible initially. Per-diagnosis
 //! settings take precedence for every output format.
 //!
 //! ```
@@ -51,11 +104,9 @@
 //!     #[failure("Invalid input")]
 //!     Invalid,
 //! }
-//! let d = Input::Invalid.diagnose();
-//! errxiom::configure().category_visible(false).apply();
+//! let d = Input::CLI_001.diagnose().category_visible(false);
 //! assert_eq!(d.to_string(), "ERROR [001] Invalid input");
 //! assert_eq!(d.hide_all().category_visible(true).to_string(), "ERROR [CLI]");
-//! errxiom::configure().category_visible(true).apply();
 //! ```
 //!
 //! # Add details for verbose output
@@ -80,14 +131,16 @@
 //!
 //! let report = Problem::Missing { name: "Guide.md".into() }.diagnose();
 //! assert_eq!(report.code.to_string(), "DOC-001");
-//! assert_eq!(report.details.as_deref(), Some("NotFound"));
+//! assert_eq!(report.detail_text(), Some("NotFound"));
 //! assert!(!report.to_string().contains("NotFound"));
 //! assert!(format!("{report:#}").contains("NotFound"));
 //! ```
 //!
-//! Set the process default with `configure().verbose(true).apply()`. An explicit
-//! [`Diagnosis::verbose`] overrides that default and even `{:#}` or
-//! `to_*_verbose`. Without an override, those formats request details.
+//! An explicit `.verbose(false)` overrides `{:#}` or
+//! `to_*_verbose`. Without an override, those formats request details and source.
+//! Hidden fields remain available through `Debug`, including when `main`
+//! returns `Err(diagnosis)`. For user-facing output, print with `Display`
+//! and return [`std::process::ExitCode::FAILURE`].
 //!
 //! # Cargo features
 //!
@@ -100,10 +153,14 @@ extern crate self as errxiom;
 mod diagnosis;
 mod errorcode;
 pub mod render;
+mod result;
 mod visibility;
 
-pub use diagnosis::{Diagnose, Diagnosis};
+pub use diagnosis::{Diagnose, Diagnosis, Technical};
 pub use errorcode::ErrorCode;
-pub use visibility::{Visibility, configure, is_verbose};
+#[doc(hidden)]
+pub use result::LazyFormat;
+pub use result::{Result, ResultExt, Source};
+pub use visibility::Visibility;
 
 pub use errxiom_derive::Diagnose;

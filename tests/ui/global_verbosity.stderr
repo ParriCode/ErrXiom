@@ -1,0 +1,11 @@
+error[E0425]: cannot find function `configure` in crate `errxiom`
+ --> tests/ui/global_verbosity.rs:2:14
+  |
+2 |     errxiom::configure().verbose(true).apply();
+  |              ^^^^^^^^^ not found in `errxiom`
+
+error[E0425]: cannot find function `is_verbose` in crate `errxiom`
+ --> tests/ui/global_verbosity.rs:3:22
+  |
+3 |     let _ = errxiom::is_verbose();
+  |                      ^^^^^^^^^^ not found in `errxiom`

@@ -6,21 +6,27 @@
     feature = "toon",
     feature = "xml"
 ))]
-use errxiom::{Diagnosis, ErrorCode};
+use errxiom::{Diagnose, Diagnosis, ErrorCode, ResultExt};
 
 const FAILURE: &str = "Open \"A, B\" & <Guía>";
+#[cfg(any(feature = "json", feature = "csv", feature = "toml", feature = "toon"))]
 const DETAIL: &str = "NotFound";
 
+#[derive(Debug, thiserror::Error, Diagnose)]
+#[category("DOC")]
+enum Document {
+    #[code(9)]
+    #[error("private_marker")]
+    #[solution("Check the path.")]
+    #[details("NotFound")]
+    Missing,
+}
+
 fn sample() -> Diagnosis {
-    let mut diagnosis = Diagnosis::default()
-        .failure(FAILURE)
-        .solution("Check the path.")
-        .details(DETAIL);
-    diagnosis.code = ErrorCode {
-        category: Some("DOC"),
-        id: Some(9),
-    };
-    diagnosis
+    Err::<(), _>(Document::Missing)
+        .diagnose_as(Document::DOC_009)
+        .context(FAILURE)
+        .unwrap_err()
 }
 
 #[cfg(feature = "json")]
@@ -34,7 +40,7 @@ fn json_preserves_types_and_uses_null_for_absence() {
         let data: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             data,
-            serde_json::json!({"code":"DOC-009","category":"DOC","id":9,"failure":FAILURE,"reason":null,"solution":"Check the path.","details":details})
+            serde_json::json!({"code":"DOC-009","category":"DOC","id":9,"failure":FAILURE,"reason":null,"solution":"Check the path.","details":details,"source_type":details.map(|_| std::any::type_name::<Document>()),"source_message":details.map(|_| "private_marker")})
         );
     }
 }
@@ -52,14 +58,40 @@ fn csv_quotes_embedded_commas_quotes_and_newlines() {
         assert_eq!(
             reader.headers().unwrap().iter().collect::<Vec<_>>(),
             [
-                "code", "category", "id", "failure", "reason", "solution", "details"
+                "code",
+                "category",
+                "id",
+                "failure",
+                "reason",
+                "solution",
+                "details",
+                "source_type",
+                "source_message"
             ]
         );
         let mut records = reader.records();
         let row = records.next().unwrap().unwrap();
         assert_eq!(
             row.iter().collect::<Vec<_>>(),
-            ["DOC-009", "DOC", "9", FAILURE, "", "First\nSecond", details]
+            [
+                "DOC-009",
+                "DOC",
+                "9",
+                FAILURE,
+                "",
+                "First\nSecond",
+                details,
+                if details.is_empty() {
+                    ""
+                } else {
+                    std::any::type_name::<Document>()
+                },
+                if details.is_empty() {
+                    ""
+                } else {
+                    "private_marker"
+                }
+            ]
         );
         assert!(records.next().is_none());
     }
@@ -115,7 +147,8 @@ fn xml_escapes_markup_and_leaves_absent_elements_empty() {
         assert!(text.starts_with("<diagnosis><code>DOC-009</code>"));
         assert!(text.contains("&amp; &lt;Guía&gt;"));
         assert!(text.contains("<reason/>"));
-        assert!(text.ends_with(&format!("{details}</diagnosis>")));
+        assert!(text.contains(details));
+        assert_eq!(text.contains("private_marker"), details != "<details/>");
     }
 }
 
@@ -123,7 +156,7 @@ fn xml_escapes_markup_and_leaves_absent_elements_empty() {
 #[test]
 fn xml_checks_only_fields_selected_for_output() {
     let mut d = sample();
-    d.details = Some("invalid\0detail".into());
+    d = d.details("invalid\0detail");
     assert!(d.to_xml().is_ok());
     assert!(d.to_xml_verbose().is_err());
     d.failure = Some("invalid\0failure".into());
@@ -134,12 +167,25 @@ fn xml_checks_only_fields_selected_for_output() {
 #[test]
 fn json_preserves_partial_and_absent_identifiers() {
     let mut d = sample();
-    for (category, id, code) in [
-        (Some("DOC"), None, Some("DOC")),
-        (None, Some(0), Some("000")),
-        (None, None, None),
+    for (identity, code) in [
+        (
+            &ErrorCode {
+                category: Some("DOC"),
+                id: None,
+            },
+            Some("DOC"),
+        ),
+        (
+            &ErrorCode {
+                category: None,
+                id: Some(0),
+            },
+            Some("000"),
+        ),
+        (Default::default(), None),
     ] {
-        d.code = ErrorCode { category, id };
+        d.code = identity;
+        let ErrorCode { category, id } = identity;
         let record: serde_json::Value = serde_json::from_str(&d.to_json().unwrap()).unwrap();
         for (key, value) in [
             ("category", serde_json::json!(category)),
@@ -155,8 +201,15 @@ fn json_preserves_partial_and_absent_identifiers() {
 #[cfg(any(feature = "toon", feature = "csv", feature = "toml", feature = "xml"))]
 fn absent_identifiers_follow_each_formats_missing_value_policy() {
     let mut d = sample();
-    for id in [None, Some(0)] {
-        d.code = ErrorCode { category: None, id };
+    for identity in [
+        Default::default(),
+        &ErrorCode {
+            category: None,
+            id: Some(0),
+        },
+    ] {
+        d.code = identity;
+        let id = identity.id;
         let code = id.map(|_| "000");
         #[cfg(feature = "toml")]
         {

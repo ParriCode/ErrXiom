@@ -1,0 +1,5 @@
+error: Constant IO_001 conflicts with a variant
+ --> tests/ui/catalog_collision.rs:5:12
+  |
+5 |     #[code(1)]
+  |            ^
