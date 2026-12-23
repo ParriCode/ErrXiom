@@ -1,4 +1,5 @@
 //! One verbosity decision controls terminal output and every export.
+//! Run with `cargo run --all-features --example example-05 -- -v`.
 pub mod support;
 use errxiom::ResultExt;
 use support::{MathError, divide};

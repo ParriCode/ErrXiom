@@ -1,3 +1,6 @@
+//! Map a port parsing error to a fixed catalog entry and inspect its source.
+//! Run with `cargo run --example example-03 -- 70000 --verbose`.
+
 use errxiom::{Diagnose, ResultExt};
 use std::{env, process::ExitCode};
 use thiserror::Error;

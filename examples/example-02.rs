@@ -1,4 +1,5 @@
-//! Run with 10 2, 10 0 or 10 0 --verbose. Only main selects verbosity.
+//! Divide two integers and format the action only when division fails.
+//! Run with `cargo run --example example-02 -- 10 0 --verbose`.
 mod support;
 use errxiom::{Diagnose, ResultExt, lfmt};
 use std::process::ExitCode;

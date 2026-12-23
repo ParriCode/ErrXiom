@@ -1,4 +1,5 @@
 //! Two operations share one catalog entry. Neither knows the output mode.
+//! Run with `cargo run --example example-01`.
 mod support;
 use errxiom::{Diagnose, ResultExt};
 use support::{MathError, divide};
