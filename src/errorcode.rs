@@ -9,6 +9,15 @@ pub struct ErrorCode {
     pub id: Option<u16>,
 }
 
+impl Default for &'static ErrorCode {
+    fn default() -> Self {
+        &ErrorCode {
+            category: None,
+            id: None,
+        }
+    }
+}
+
 impl ErrorCode {
     /// Whether both identifier components are absent.
     pub fn is_empty(&self) -> bool {

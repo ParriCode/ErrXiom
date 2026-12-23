@@ -54,9 +54,10 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
             "\x1b[33mReason\x1b[0m",
             "\x1b[32mSolution\x1b[0m",
             "\x1b[36mTechnical details\x1b[0m",
+            "\x1b[36mSource\x1b[0m",
         ]
     } else {
-        ["ERROR", "Reason", "Solution", "Technical details"]
+        ["ERROR", "Reason", "Solution", "Technical details", "Source"]
     };
     let mut started = d.error_label;
     if started {
@@ -88,6 +89,13 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
             write!(f, "{label}\n    {text}")?;
             started = true;
         }
+    }
+    if let Some(source) = d.source {
+        if started {
+            f.write_str("\n\n  ")?;
+        }
+        write!(f, "{}\n    {}\n    ", labels[4], source.kind)?;
+        inline(f, &source.message)?;
     }
     Ok(())
 }
@@ -121,6 +129,8 @@ impl fmt::Display for Compact<'_> {
             (" | ", d.reason),
             (" | ", d.solution),
             (" | ", d.details),
+            (" | ", d.source.map(|s| s.kind)),
+            (": ", d.source.map(|s| s.message.as_str())),
         ] {
             if let Some(text) = text {
                 if started {

@@ -12,6 +12,8 @@ struct Record<'a> {
     reason: Option<&'a str>,
     solution: Option<&'a str>,
     details: Option<&'a str>,
+    source_type: Option<&'static str>,
+    source_message: Option<&'a str>,
 }
 
 impl Diagnosis {
@@ -25,6 +27,8 @@ impl Diagnosis {
             reason: d.reason,
             solution: d.solution,
             details: d.details,
+            source_type: d.source.map(|s| s.kind),
+            source_message: d.source.map(|s| s.message.as_str()),
         }
     }
 }
@@ -97,6 +101,8 @@ fn xml(record: &Record<'_>) -> Result<String, quick_xml::se::SeError> {
         record.reason,
         record.solution,
         record.details,
+        record.source_type,
+        record.source_message,
     ]
     .into_iter()
     .flatten()

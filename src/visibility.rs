@@ -1,59 +1,44 @@
 //! Field selection shared by text renderers and structured exports.
 use crate::{Diagnosis, ErrorCode};
-use std::sync::atomic::{AtomicU8, Ordering};
 
-const CATEGORY: u8 = 1 << 0;
-const CODE: u8 = 1 << 1;
-const FAILURE: u8 = 1 << 2;
-const REASON: u8 = 1 << 3;
-const SOLUTION: u8 = 1 << 4;
-const DETAILS: u8 = 1 << 5;
-const ERROR_LABEL: u8 = 1 << 6;
-const DEFAULTS: u8 = CATEGORY | CODE | FAILURE | REASON | SOLUTION;
-const ALL_FIELDS: u8 = DEFAULTS | DETAILS;
-static GLOBAL: AtomicU8 = AtomicU8::new(DEFAULTS | ERROR_LABEL);
+const CATEGORY: u16 = 1 << 0;
+const CODE: u16 = 1 << 1;
+const FAILURE: u16 = 1 << 2;
+const REASON: u16 = 1 << 3;
+const SOLUTION: u16 = 1 << 4;
+const DETAILS: u16 = 1 << 5;
+const ERROR_LABEL: u16 = 1 << 6;
+const DEFAULTS: u16 = CATEGORY | CODE | FAILURE | REASON | SOLUTION;
+const SOURCE: u16 = 1 << 8;
+const SOURCE_SET: u16 = 1 << 9;
+const VERBOSE: u16 = DETAILS | SOURCE;
+const ALL_FIELDS: u16 = DEFAULTS | VERBOSE;
+const DETAILS_SET: u16 = 1 << 7;
 
-/// A set of field overrides. The default inherits all fields.
-/// Use [`configure`] to change the process defaults.
-#[derive(Debug, Clone, Copy, Default)]
+/// Per-diagnosis visibility. Technical details are hidden by default.
+#[derive(Debug, Clone, Copy)]
 #[must_use]
-pub struct Visibility {
-    // A bit outside 'selected' inherits its value at render time.
-    selected: u8,
-    enabled: u8,
-}
+pub struct Visibility(u16);
 
-/// Start a process-wide update. Only fields selected before [`Visibility::apply`]
-/// change. All fields except technical details are initially visible.
-pub fn configure() -> Visibility {
-    Visibility::default()
-}
-
-/// Read the process-wide default for technical details.
-pub fn is_verbose() -> bool {
-    GLOBAL.load(Ordering::Relaxed) & DETAILS != 0
+impl Default for Visibility {
+    fn default() -> Self {
+        Self(DEFAULTS | ERROR_LABEL)
+    }
 }
 
 impl Visibility {
-    fn resolve(self, base: u8) -> u8 {
-        (base & !self.selected) | self.enabled
-    }
-
-    fn set(&mut self, bits: u8, show: bool) {
-        self.selected |= bits;
-        if show {
-            self.enabled |= bits;
-        } else {
-            self.enabled &= !bits;
+    fn set(&mut self, bits: u16, show: bool) {
+        if bits & DETAILS != 0 {
+            self.0 |= DETAILS_SET;
         }
-    }
-
-    /// Atomically update the selected process defaults across all threads.
-    pub fn apply(self) {
-        // This byte is the entire shared state. No other data needs publishing.
-        GLOBAL.update(Ordering::Relaxed, Ordering::Relaxed, |old| {
-            self.resolve(old)
-        });
+        if bits & SOURCE != 0 {
+            self.0 |= SOURCE_SET;
+        }
+        if show {
+            self.0 |= bits;
+        } else {
+            self.0 &= !bits;
+        }
     }
 }
 
@@ -99,7 +84,16 @@ field!(
     ERROR_LABEL,
     "Show or hide the ERROR prefix in text output. Independent of show_all and hide_all."
 );
-field!(verbose, DETAILS, "Show or hide technical details.");
+field!(
+    verbose,
+    VERBOSE,
+    "Show or hide technical details and the captured source."
+);
+field!(
+    source_visible,
+    SOURCE,
+    "Show or hide the captured source independently."
+);
 
 impl Visibility {
     /// Select every field, including technical details.
@@ -116,6 +110,7 @@ impl Visibility {
 }
 
 pub(crate) struct Visible<'a> {
+    pub source: Option<&'a crate::Source>,
     pub error_label: bool,
     pub code: ErrorCode,
     pub failure: Option<&'a str>,
@@ -140,12 +135,16 @@ impl Diagnosis {
     }
 
     pub(crate) fn visible(&self, requested: bool) -> Visible<'_> {
-        let global = GLOBAL.load(Ordering::Relaxed);
-        let mask = self
-            .visibility
-            .resolve(if requested { global | DETAILS } else { global });
+        let mut mask = self.visibility.0;
+        if requested && mask & DETAILS_SET == 0 {
+            mask |= DETAILS;
+        }
+        if requested && mask & SOURCE_SET == 0 {
+            mask |= SOURCE;
+        }
         let show = |field| mask & field != 0;
         Visible {
+            source: self.captured_source().filter(|_| show(SOURCE)),
             error_label: show(ERROR_LABEL),
             code: ErrorCode {
                 category: self.code.category.filter(|_| show(CATEGORY)),
@@ -154,7 +153,7 @@ impl Diagnosis {
             failure: self.failure.as_deref().filter(|_| show(FAILURE)),
             reason: self.reason.as_deref().filter(|_| show(REASON)),
             solution: self.solution.as_deref().filter(|_| show(SOLUTION)),
-            details: self.details.as_deref().filter(|_| show(DETAILS)),
+            details: self.detail_text().filter(|_| show(DETAILS)),
         }
     }
 }
