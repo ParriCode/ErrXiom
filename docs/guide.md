@@ -1,34 +1,35 @@
 # ErrXiom guide
 
-“Number too large to fit in target type” tells a Rust developer why parsing failed.
-Someone starting a server needs to know which setting to change and which values work.
-ErrXiom lets you explain both in one diagnostic.
+Few things are more appreciated—or show more care for the user—than good error handling. Giving users concise, high-quality errors, and above all what we all actually care about: how to fix them.
 
-## Getting started
+Yet when it comes to implementing this kind of error handling, it often feels heavy and cumbersome, and frequently demands architectures and design patterns built specifically for that problem.
 
-Follow the [installation steps](../README.md#quick-start) and add `thiserror = "2"`
-to your dependencies for this example. Try the [port CLI](../examples/port.rs) from this checkout.
+That is the reason this library exists: to provide a simple way to build good error handling for your users.
+
+- [Quick tour](#quick-tour)
+- [How to...](#how-to)
+- [Visibility and privacy](#visibility-and-privacy)
+- [Reference](#reference)
+- [Compile errors](#compile-errors)
+- [Best practices](#best-practices)
+
+## Quick tour
+
+This CLI accepts a server port. From the repository root, run the [complete example](../examples/example-03.rs):
 
 ```sh
-cargo run --quiet --example port -- 70000
+cargo run --quiet --example example-03 -- 70000   # shows recovery advice
+cargo run --quiet --example example-03 -- 8080    # succeeds
 ```
 
-```text
-ERROR [CLI-001] Could not set the server port
-
-  Reason
-    The port must be a whole number between 0 and 65535.
-
-  Solution
-    Try a port such as 8080.
-```
-
-Here is how the CLI turns a parsing error into that message.
+To use it in your own project, [install ErrXiom](../README.md#quick-start), run `cargo add thiserror` and copy this into `src/main.rs`:
 
 ```rust
 use errxiom::{Diagnose, ResultExt};
+use std::{env, process::ExitCode};
 use thiserror::Error;
 
+// Define the guidance once. The derive also generates CliError::CLI_001.
 #[derive(Debug, Error, Diagnose)]
 #[category("CLI")]
 enum CliError {
@@ -42,81 +43,134 @@ enum CliError {
 }
 
 fn parse_port(input: &str) -> errxiom::Result<u16> {
-    input
-        .parse()
-        .diagnose_as(CliError::CLI_001)
+    // Keep valid ports unchanged. Give every parsing failure the same advice.
+    input.parse().diagnose_as(CliError::CLI_001)
+}
+
+fn main() -> ExitCode {
+    // Decide how much to show once, at the CLI boundary.
+    let args: Vec<_> = env::args().skip(1).collect();
+    let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
+    let input = args
+        .iter()
+        .find(|a| *a != "-v" && *a != "--verbose")
+        .map_or("8080", String::as_str);
+    match parse_port(input) {
+        Ok(port) => {
+            println!("Selected port {port}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            // Keep stdout available for successful results.
+            eprintln!("{}", error.verbose(verbose));
+            ExitCode::FAILURE
+        }
+    }
 }
 ```
 
-On failure, `parse_port` returns a `Diagnosis`. Read its fields directly,
-for example `error.code` and `error.reason.as_deref()`. Hidden fields
-remain available in memory.
+With `70000`, it prints this to stderr and exits with status 1:
 
-## Migrating from 0.2
+```text
+ERROR [CLI-001] Could not set the server port
 
-Use `errxiom` 0.3 with its re-exported derive 0.2. Replace `configure().apply()`
-and `is_verbose()` with an application setting. Read `-v` or `--verbose` once
-and render `error.verbose(verbose)` at the boundary. For debug-only
-details, use `.verbose(cfg!(debug_assertions) && verbose)`. Hidden messages
-remain in memory. Treat every message and interpolated value as public.
+  Reason
+    The port must be a whole number between 0 and 65535.
 
-Technical details and the source snapshot share `Diagnosis.technical`.
-Use `.details(message)` to set the text and `.detail_text()` or
-`.captured_source()` to borrow either value regardless of visibility.
-
-`Diagnosis.code` and `Diagnose::code()` now use `&'static ErrorCode`.
-The derive handles this automatically. In manual implementations, return
-a reference to a constant or select one of several static codes at runtime.
-Reading `error.code.id` and `error.code.category` works as before.
-
-### Typed catalog and diagnostics
-
-`CliError::CLI_001` is a constant of type `CliError`. A local alias can use
-`const BAD_PORT: CliError = CliError::CLI_001;`. Only unit variants with
-both category and explicit ID produce constants. IDs use at least three
-digits. The exact category plus underscore and padded ID must form a Rust
-identifier without a raw prefix or a collision with a variant. For variants
-with data, pass a constructed value to supply the interpolation fields.
-
-Import `errxiom::ResultExt` for operations returning `Result<T, E>` where
-`E: Error + 'static`.
-
-```rust
-let value = divide(a, b).diagnose()?;
-let port = input.parse::<u16>().diagnose_as(CliError::InvalidPort)?;
-let text = std::fs::read_to_string(path).context("Could not load settings")?;
-let port = input.parse::<u16>()
-    .context_as(CliError::CLI_001, errxiom::lfmt!("Could not configure server {index}"))?;
+  Solution
+    Try a port such as 8080.
 ```
 
-On a raw error, `.context()` starts with an empty diagnosis. Call
-`.diagnose().context(...)` to retain the error's guidance. On a completed
-diagnosis, context replaces only `failure`. Reapplying `.diagnose_as(...)`
-replaces the guidance and keeps the previous source and visibility.
-Use `.context_as(entry, message)` when you already know the replacement
-action. Derived entries skip formatting the original failure.
+Add `--verbose` to also see why Rust rejected the number.
 
-For dynamic messages, use `errxiom::lfmt!` with either context method.
-It accepts the same formatting syntax as `format!` and evaluates its
-arguments only on failure. Pass literal messages directly.
+What happens here:
 
-`ResultExt` captures the error's type name and Display text once. The
-original object is dropped. `diagnosis.captured_source()` holds the snapshot while
-`std::error::Error::source(&diagnosis)` returns `None`.
+1. **Define** one variant for each situation that needs different advice. `70000` and `abc` need the same fix, so they share one.
+2. **Describe** it: `failure` is the action, `reason` the constraint, `solution` the next step. `#[error(...)]` is still the Rust error text.
+3. **Convert** the failure with `.diagnose_as()` (import `ResultExt`). Successful values pass through, so `?` keeps working.
+4. **Display** it at the boundary, on stderr.
 
-Classify I/O errors by operation and `ErrorKind` before choosing an entry.
-For `NotFound`, check the directory path when locating a directory or the
-executable and PATH when launching a tool. For `PermissionDenied`, check
-access rights. Use general advice for other kinds. Keep raw stderr private.
+## How to...
 
-If you need to inspect or log the original error, do so before conversion.
-To keep a typed error and its source chain, call `error.diagnose()` on a
-borrowed error instead.
+### Include a value in a message
 
-### Add context at the command boundary
+Give the variant a field. Add this inside `CliError`:
 
-Keep the derive and override only the messages that depend on the command.
-For example, when importing settings from a file, include the line number.
+```rust
+#[code(2)]
+#[error("Invalid port on line {line}")]
+#[failure("Could not import server settings")]
+#[reason("The port on line {line} is invalid.")]
+#[solution("Replace it with a number between 0 and 65535.")]
+InvalidPortAt { line: usize },
+```
+
+Construct it with `CliError::InvalidPortAt { line: 12 }`. Use `{name}` for named fields, `{0}` for tuple fields and `{{` or `}}` for literal braces. Referenced fields must implement `Display`. Only include values safe to show.
+
+### Choose a method
+
+| Method | Use it when |
+| --- | --- |
+| `.diagnose()` | The error implements `Diagnose` and already has the right guidance. |
+| `.diagnose_as(entry)` | One entry covers every failure of the operation. |
+| `.diagnose_by(select)` | The original error decides the entry. |
+| `.context(action)` | You only need an action, or want to change it on a diagnosis. |
+| `.context_as(entry, action)` | You know the entry but want a different first line. |
+| `.context_by(select, action)` | You need to select the entry and set the first line. |
+
+- `entry` is a value implementing `Diagnose`, such as `CliError::CLI_001`.
+- `select` is an `FnOnce(&E) -> D` where `D: Diagnose`. It runs only on failure.
+- `action` becomes the `failure` message: a string literal, `String`, `Cow<'static, str>` or `lfmt!`.
+
+These methods come from `ResultExt`, which turns `Result<T, E>` into `errxiom::Result<T>` (an alias for `Result<T, Diagnosis>`). `E` must implement `std::error::Error + 'static`.
+
+The original error is classified, its text is captured and then it is dropped. To keep it, call `error.diagnose()` on a typed error: it borrows it and returns an owned diagnosis.
+
+### Change the first line
+
+Suppose the port now comes from a configuration file. Keep the range and solution, but say which setting failed:
+
+```rust
+fn parse_setting(input: &str, line: usize) -> errxiom::Result<u16> {
+    input.parse().context_as(
+        CliError::CLI_001,
+        errxiom::lfmt!("Could not read the port on line {line}"),
+    )
+}
+```
+
+`lfmt!` works like `format!` but evaluates only on failure. `.context_as()` and `.context_by()` also skip formatting the `failure` they replace.
+
+On a raw error, `.context("Could not load settings")` gives just that action and a source snapshot. On an existing diagnosis, it changes only the action. Reclassifying with `.diagnose_as()` or `.diagnose_by()` keeps the previous visibility settings and source.
+
+### Select guidance from the error
+
+Use a selector when one operation can fail for different reasons:
+
+```rust
+use std::io::{self, ErrorKind};
+
+fn classify_io(error: &io::Error) -> IoError {
+    match error.kind() {
+        ErrorKind::NotFound => IoError::IO_001,
+        ErrorKind::PermissionDenied => IoError::IO_002,
+        ErrorKind::NotADirectory => IoError::IO_003,
+        _ => IoError::IO_004,
+    }
+}
+
+let cwd = std::env::current_dir().diagnose_by(classify_io)?;
+let root = std::fs::canonicalize(cwd.join(name))
+    .context_by(classify_io, errxiom::lfmt!("Could not locate {name}"))?;
+```
+
+The full enum and CLI are in [example 04](../examples/example-04.rs).
+
+Classify I/O errors by both operation and `ErrorKind`. For `NotFound`, suggest checking the directory path when locating a directory, or the executable and PATH when launching a tool. For `PermissionDenied`, suggest checking access rights. Give general advice otherwise, keep raw stderr private and only interpolate names safe to show.
+
+### Edit a diagnosis
+
+Calling `.failure()`, `.reason()`, `.solution()` or `.details()` replaces that message. Clone first if you need both versions.
 
 ```rust
 let line = 12;
@@ -128,68 +182,23 @@ let report = error
 eprintln!("{report}");
 ```
 
-Calling `.failure()`, `.reason()`, `.solution()` or `.details()` replaces the
-corresponding message. Clone the diagnosis first if you need both versions.
+### Choose an output format
 
-### Detail visibility
+`eprintln!("{error}")` prints the multiline view. Use `error.compact()` for one line, or `error.colored()` with the `color` feature.
 
-**Technical details and the captured source are hidden by default.**
-Alternate formatting, verbose exports, `.verbose(true)` and `.show_all()`
-can reveal both. The last explicit setting for each field wins.
+For structured output, enable the matching Cargo feature: `json`, `csv`, `toml`, `toon` or `xml`. Each adds methods such as `error.to_json()?` and `error.to_json_verbose()?`, with their own serialization errors.
 
-```rust
-let public = error.verbose(true).source_visible(false);
-eprintln!("{public}");
+Exports include `source_type` and `source_message` after `details`. Hidden or missing values become null (JSON, TOON), empty cells (CSV), empty elements (XML) or omitted keys (TOML).
+
+Compare the formats with [example 05](../examples/example-05.rs):
+
+```sh
+cargo run --all-features --example example-05 -- -v
 ```
 
-> **Privacy:** `.verbose(false)` hides details and the source in `Display`
-> and exports. It leaves them in memory. `{:?}`, `dbg!` and returning
-> `Err(diagnosis)` from `main` use `Debug` and can reveal both, even in
-> release builds. Print with `eprintln!("{error}")` and return
-> `ExitCode::FAILURE`. If the source might contain credentials, skip
-> capture with `.map_err(|_| CliError::CLI_001.diagnose())`.
+### Forward a wrapped error
 
-In the earlier import example,
-`.details("Expected a u16")` stores the message in the report. Printing
-`{report}` shows the failure, reason and solution. Use `{report:#}` to
-include the details for one print.
-
-> `diagnose()` formats technical details even when hidden. If formatting is
-> expensive, call `.details(...)` only when you need the extra information.
-
-```rust
-eprintln!("{report:#}"); // Includes "Expected a u16".
-eprintln!("{report}");   // Back to the default output.
-```
-
-To keep details visible every time you use this report, call
-`.verbose(true)`.
-Changing the message later keeps that setting.
-
-```rust
-let report = report.verbose(true).details("Value exceeds u16::MAX");
-eprintln!("{report}"); // Includes "Value exceeds u16::MAX".
-```
-
-An explicit
-`.verbose(false)` on a report takes priority over that default,
-`{report:#}` and verbose exports. The message remains available in
-`report.detail_text()`. If no message was supplied, the section stays absent.
-
-### Field visibility
-
-Select fields on each diagnosis.
-
-```rust
-let brief = error.hide_all().code_visible(true).failure_visible(true);
-eprintln!("{brief}");
-```
-
-## Forward a wrapped error
-
-Use `#[diagnose(transparent)]` when a variant wraps an error that already
-implements `Diagnose`. For example, an application can reuse the diagnostic
-from `CliError` and define its own errors alongside it.
+Use `#[diagnose(transparent)]` when a variant wraps an error that already implements `Diagnose`:
 
 ```rust
 #[derive(Debug, thiserror::Error, errxiom::Diagnose)]
@@ -206,24 +215,69 @@ enum AppError {
 }
 ```
 
-`AppError::Cli` forwards each accessor directly. Calling `code()` reads the
-inner code without building a report. Calling `diagnose()` preserves the
-inner report, including custom visibility. Only `MissingConfig` uses `APP`.
+`AppError::Cli` keeps the inner code, messages and visibility. Only `MissingConfig` uses `APP`.
 
-On an enum, `#[diagnose(transparent)]` delegates by default. Any variant with
-its own code or message defines its entire diagnostic locally. The enum
-category alone does not disable delegation. To delegate just one variant,
-place `#[diagnose(transparent)]` directly on it instead.
+Rules:
 
-A transparent variant must have exactly one named or unnamed field whose
-type implements `Diagnose`. An explicit `#[diagnose(transparent)]` on a variant
-can be combined with `failure`, `reason`, `solution` or `details` to replace
-those messages. The inner report keeps its code, visibility and any messages
-you leave unspecified. For example, `#[reason("Could not read {source}")]`
-replaces the reason when the wrapped field is named `source`.
-A transparent variant cannot declare its own `code`.
+- On the enum, the attribute makes variants delegate by default. A variant with its own code or message is defined entirely locally. The enum category alone does not disable delegation.
+- To delegate a single variant, put the attribute on that variant.
+- A transparent variant needs exactly one field (named or not) implementing `Diagnose`, and cannot declare its own `code`.
+- With the attribute on the variant, you can override `failure`, `reason`, `solution` or `details`, for example `#[reason("Could not read {source}")]` when the field is named `source`. Everything else comes from the inner report.
 
-## Common compile errors
+## Visibility and privacy
+
+Technical details and the captured source are **hidden by default**. `details` is your fixed explanation; the source is what Rust reported for this particular failure.
+
+```rust
+eprintln!("{error}");    // Normal output.
+eprintln!("{error:#}");  // Details and source, for this print only.
+let public = error.verbose(true).source_visible(false);
+eprintln!("{public}");   // Details, without the source.
+```
+
+`.verbose(enabled)` sets both; `.source_visible(enabled)` only the source. The last explicit setting for each wins, even over `{:#}` or verbose exports. There is no process-wide setting, so servers can decide per request.
+
+For finer control, start with `.hide_all()` or `.show_all()` (which includes the source) and toggle fields:
+
+```rust
+let brief = error.hide_all().code_visible(true).failure_visible(true);
+eprintln!("{brief}"); // ERROR [001] Could not set the server port
+```
+
+The other toggles are `.category_visible()`, `.reason_visible()` and `.solution_visible()`. The `ERROR` label is not affected by the presets; hide it with `.error_label_visible(false)`, for example when your logger already prints a severity.
+
+`.captured_source()` and `.detail_text()` borrow the source and details regardless of visibility. The source is a text snapshot (type name and `Display` output) and cannot be downcast.
+
+> **Privacy:** hidden is not removed. `{:?}`, `dbg!` and returning `Err(diagnosis)` from `main` use `Debug`, which can reveal details and source even in release builds. Print with `eprintln!("{error}")` and return `ExitCode::FAILURE`. If the source might contain credentials, don't capture it: `.map_err(|_| CliError::CLI_001.diagnose())`.
+
+## Reference
+
+### Attributes
+
+All are optional. `category` goes on the enum; the rest go on variants.
+
+| Attribute | Value | Purpose |
+| --- | --- | --- |
+| `category` | Nonblank string without control characters | Groups errors, e.g. `CLI`. |
+| `code` | `u16`, unique within the enum | Identifies the failure. |
+| `failure` | Message | The action that failed. |
+| `reason` | Message | Why it failed. |
+| `solution` | Message | What the user can try. |
+| `details` | Message | Technical explanation for verbose output. |
+
+### Codes and constants
+
+A variant without fields that has a category and an explicit code gets a constant: `CliError::CLI_001` is the same as `CliError::InvalidPort`.
+
+```rust
+let error = CliError::CLI_001;
+assert_eq!(error.code().to_string(), "CLI-001");
+assert_eq!(error.failure().as_deref(), Some("Could not set the server port"));
+```
+
+Printed codes use a hyphen and at least three digits. The constant uses an underscore and must be a valid Rust identifier that doesn't collide with a variant. If you omit the category or the code, the other still shows; omit both and the header is plain `ERROR`.
+
+## Compile errors
 
 `#[derive(Diagnose)]` checks your attributes at compile time.
 
@@ -248,7 +302,7 @@ error: Duplicate code 1 in Invalid
   |            ^
 ```
 
-Give `Second` a unique ID such as `#[code(2)]`. Each numeric code must be unique within its enum.
+Give `Second` a unique code, such as `#[code(2)]`.
 
 ### Unknown fields
 
@@ -270,28 +324,31 @@ error: Unknown field '{path}' on Missing
   |               ^^^^^^^^^^^^^^^^
 ```
 
-Replace `{path}` with `{name}`. Placeholders must match fields on the same variant.
+Use `{name}` to match the field on this variant. A raw identifier such as
+`r#type` accepts both `{type}` and `{r#type}`. The derive reports independent
+message and variant errors together so you can fix them in one pass.
 
-### Other attribute errors
+### Other errors
 
 | Problem | Fix |
 | --- | --- |
-| Misplaced attribute | Put `#[category]` on the enum. Put `#[code]`, `#[failure]`, `#[reason]`, `#[solution]` and `#[details]` on variants. |
-| Empty message | Omit the attribute if you have no message. Empty and whitespace-only strings are rejected. |
-| Unsupported format specifier | Use `{value}` instead of `{value:?}`. Fields must implement `Display`. |
+| Misplaced attribute | `#[category]` goes on the enum, message and code attributes on variants. |
+| Empty or blank message | Omit the attribute. |
+| Unsupported format specifier | Use `{value}`, not `{value:?}`. |
 
 ## Best practices
 
-- Name the failed action, explain the constraint and suggest a value or command the user can try.
-- Keep published codes stable so scripts can recognize errors when wording changes.
-- Keep secrets out of every field. Hidden details remain accessible through Rust's `Debug` output.
-- Write diagnostics to stderr so piped commands can read application data from stdout.
+- Name the failed action, explain the constraint and suggest a value or command to try.
+- Keep published codes stable so scripts can rely on them when wording changes.
+- Keep secrets out of every field.
+- Write diagnostics to stderr so stdout stays free for application data.
 
-## How it works
+<details>
+<summary><strong>How it works</strong></summary>
 
+At compile time, the derive validates attributes and generates match arms for each variant. Catalog constants live on the enum, so selecting one needs no runtime lookup.
 
-The derive generates a `Diagnose` implementation. Each renderer applies the visibility
-settings when it reads the diagnosis, so the same diagnosis can serve several outputs.
+On failure, `ResultExt` builds an owned `Diagnosis`. Literal guidance can borrow static text, interpolated messages own their strings and technical data is allocated only when present. Renderers borrow the diagnosis and apply its visibility settings without changing it, so you can reuse it for another output.
 
 ```mermaid
 classDiagram
@@ -308,22 +365,4 @@ classDiagram
     Compact --> Diagnosis : borrows
 ```
 
-## References
-
-### Attribute reference
-
-All ErrXiom attributes are optional. Put `category` on the enum and `code` on a variant.
-Explicit IDs must be unique within the enum and fit in a `u16`.
-The four message attributes (`failure`, `reason`, `solution`, `details`) accept
-`{name}` or `{0}` for fields implementing `Display`. Use `{{` and `}}` for literal braces.
-The derive rejects blank messages, unknown fields and format specifiers at compile time.
-
-### Output formats
-
-Exports include `source_type` and `source_message` after `details`. Hidden
-or missing values become null in JSON and TOON, empty cells in CSV,
-empty elements in XML and omitted keys in TOML.
-
-Plain text and `.compact()` are built in. Enable `color` for `.colored()` or the matching
-feature for JSON, CSV, TOML, TOON or XML. For example, `json` enables `.to_json()?`.
-See the [format examples](../examples/formats.rs) or run `cargo doc --all-features --no-deps --open`.
+</details>

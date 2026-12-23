@@ -23,7 +23,7 @@ Give people a next step and agents a stable code like `MATH-001`. If you use
 
 ## Quick start
 
-Try this branch with `cargo run --example division -- 10 0`.
+Try this branch with `cargo run --example example-02 -- 10 0`.
 Once 0.3 is published, install it with Cargo.
 
 ```sh
@@ -91,7 +91,8 @@ ERROR [MATH-001] Could not calculate the average
 For dynamic messages, `.context(errxiom::lfmt!("Could not read {name}"))`
 formats the text only on failure. The same works with `.context_as()`.
 
-For errors from other libraries, use [`.diagnose_as()` or `.context()` directly](docs/guide.md#typed-catalog-and-diagnostics).
+When recovery depends on the error, use [`.diagnose_by(classify_io)` or
+`.context_by(classify_io, "Could not locate the repository")`](docs/guide.md#select-guidance-from-the-error).
 
 > **Privacy:** `ResultExt` captures the original error type and message.
 > [Verbose output](docs/guide.md#detail-visibility) can reveal both.
@@ -118,9 +119,9 @@ source_message: null
 
 ## Documentation
 
-- [Guide](docs/guide.md) · [Migration from 0.2](docs/guide.md#migrating-from-02)
+- [Guide](docs/guide.md)
 - [Common compile errors](docs/guide.md#common-compile-errors)
-- [Runnable examples](examples/)
+- [Numbered examples and run commands](examples/README.md)
 
 ## Contributing
 
