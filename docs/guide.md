@@ -141,7 +141,7 @@ fn parse_setting(input: &str, line: usize) -> errxiom::Result<u16> {
 
 `lfmt!` works like `format!` but evaluates only on failure. `.context_as()` and `.context_by()` also skip formatting the `failure` they replace.
 
-On a raw error, `.context("Could not load settings")` gives just that action and a source snapshot. On an existing diagnosis, it changes only the action. Reclassifying with `.diagnose_as()` or `.diagnose_by()` keeps the previous visibility settings and source.
+On a raw error, `.context("Could not load settings")` gives just that action and a source snapshot. On an existing diagnosis, it changes only the action. Reclassifying with `.diagnose_as()` or `.diagnose_by()` keeps the previous visibility settings and source but replaces the code, so avoid it when a caller [matches on that code](#recognize-a-code).
 
 ### Select guidance from the error
 
@@ -233,6 +233,21 @@ impl IntoResponse for ApiError {
 ```
 
 Handlers can then return `Result<T, ApiError>`. The view borrows the diagnosis, so call `.into_response()` before the diagnosis goes out of scope. See [Recognize a code](#recognize-a-code) for the constants.
+
+### Log a diagnosis
+
+`Diagnosis` works with `tracing` without an extra feature. Log the full diagnosis internally and send only `public_view()` to clients:
+
+```rust,ignore
+tracing::error!(
+    code = %diagnosis.code,
+    failure = diagnosis.failure.as_deref(),
+    details = diagnosis.detail_text(),
+    source = diagnosis.captured_source().map(|s| s.message.as_str()),
+);
+```
+
+Reading fields directly ignores visibility settings. Leave out `details` and `source` if they might contain secrets.
 
 ### Forward a wrapped error
 
@@ -401,6 +416,8 @@ message and variant errors together so you can fix them in one pass.
 ## Best practices
 
 - Name the failed action, explain the constraint and suggest a value or command to try.
+- Give each enum its own category so codes never repeat across enums.
+- Read typed error data and recover before converting. A diagnosis keeps only the original type name and text.
 - Keep published codes stable so scripts can rely on them when wording changes.
 - Keep secrets out of every field.
 - Write diagnostics to stderr so stdout stays free for application data.

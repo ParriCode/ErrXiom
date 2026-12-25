@@ -95,9 +95,23 @@ When recovery depends on the error, use [`.diagnose_by(classify_io)` or
 `.context_by(classify_io, "Could not locate the repository")`](docs/guide.md#select-guidance-from-the-error).
 
 > **Privacy:** `ResultExt` captures the original error type and message.
-> [Verbose output](docs/guide.md#detail-visibility) can reveal both.
+> [Verbose output](docs/guide.md#visibility-and-privacy) can reveal both.
 > Rust's `Debug` can print hidden fields even with `.verbose(false)`,
 > including when `main` returns `Err`.
+
+## Match on a code
+
+Every variant with its own `#[code]` also gets an `ErrorCode` constant named
+after it. Use it to recognize a diagnosis without comparing strings:
+
+```rust
+let status = match *diagnosis.code {
+    MathError::DIVISION_BY_ZERO_CODE => 400,
+    _ => 500,
+};
+```
+
+See [Recognize a code](docs/guide.md#recognize-a-code) for naming rules.
 
 ## Structured output for agents
 
@@ -115,7 +129,7 @@ source_type: null
 source_message: null
 ```
 
-[Other output formats](docs/guide.md#output-formats) include JSON, CSV, TOML and XML.
+[Other output formats](docs/guide.md#choose-an-output-format) include JSON, CSV, TOML and XML.
 
 For web APIs, enable `serde` and serialize `error.public_view()`, which never
 includes details or the original error. See the
@@ -124,7 +138,8 @@ includes details or the original error. See the
 ## Documentation
 
 - [Guide](docs/guide.md)
-- [Common compile errors](docs/guide.md#common-compile-errors)
+- [Common compile errors](docs/guide.md#compile-errors)
+- [Agent skill](skills/errxiom/SKILL.md) for writing code with ErrXiom
 - [Numbered examples and run commands](examples/README.md)
 
 ## Contributing
