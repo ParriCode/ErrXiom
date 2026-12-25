@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        feature: [default, color, json, csv, toml, toon, xml, all]
+        feature: [default, color, serde, json, csv, toml, toon, xml, all]
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
@@ -28,6 +28,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo +stable clippy --locked --all-targets --features serde -- -D warnings
       - run: cargo +stable doc --locked --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings -D missing-docs

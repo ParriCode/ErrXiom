@@ -4,14 +4,10 @@
 use crate::Diagnosis;
 use std::fmt;
 
-#[cfg(any(
-    feature = "json",
-    feature = "csv",
-    feature = "toml",
-    feature = "toon",
-    feature = "xml"
-))]
+#[cfg(feature = "serde")]
 mod export;
+#[cfg(feature = "serde")]
+pub use export::DiagnosisView;
 
 /// A borrowed single-line view. Alternate formatting requests technical details.
 pub struct Compact<'a>(&'a Diagnosis);

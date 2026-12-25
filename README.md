@@ -117,6 +117,10 @@ source_message: null
 
 [Other output formats](docs/guide.md#output-formats) include JSON, CSV, TOML and XML.
 
+For web APIs, enable `serde` and serialize `error.public_view()`, which never
+includes details or the original error. See the
+[Axum example](docs/guide.md#return-a-diagnosis-from-a-web-handler).
+
 ## Documentation
 
 - [Guide](docs/guide.md)

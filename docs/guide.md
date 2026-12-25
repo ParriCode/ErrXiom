@@ -196,6 +196,40 @@ Compare the formats with [example 05](../examples/example-05.rs):
 cargo run --all-features --example example-05 -- -v
 ```
 
+### Return a diagnosis from a web handler
+
+Enable the `serde` feature to pass a diagnosis to any Serde consumer, such as the JSON types in Axum, Actix or Rocket:
+
+| Method | Details and source |
+| --- | --- |
+| `error.public_view()` | Never included, even after `.verbose(true)` or `.show_all()`. |
+| `error.verbose_view()` | Included unless explicitly hidden. Only for trusted consumers. |
+
+Both use the same fields as the structured exports and respect the other visibility settings. They don't sanitize `failure`, `reason` or `solution`, so only interpolate values safe to show.
+
+In Axum, wrap the diagnosis in your own type so handlers can use `?`:
+
+```rust,ignore
+use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
+
+struct ApiError(errxiom::Diagnosis);
+
+impl From<errxiom::Diagnosis> for ApiError {
+    fn from(diagnosis: errxiom::Diagnosis) -> Self {
+        Self(diagnosis)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        // Choose the status from self.0.code if your API needs several.
+        (StatusCode::BAD_REQUEST, Json(self.0.public_view())).into_response()
+    }
+}
+```
+
+Handlers can then return `Result<T, ApiError>`. The view borrows the diagnosis, so call `.into_response()` before the diagnosis goes out of scope.
+
 ### Forward a wrapped error
 
 Use `#[diagnose(transparent)]` when a variant wraps an error that already implements `Diagnose`:

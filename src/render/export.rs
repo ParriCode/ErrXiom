@@ -2,9 +2,18 @@
 use crate::Diagnosis;
 use serde::Serialize;
 
-#[derive(Serialize)]
+/// A borrowed, serializable view of the fields selected for output.
+///
+/// Build it with [`Diagnosis::public_view`] or [`Diagnosis::verbose_view`] and
+/// pass it to any Serde serializer. It uses the same schema as the `to_*` exports.
+/// Absent fields serialize as `None`.
+///
+/// The view does not check that text is valid for the target format. XML 1.0
+/// rejects some control characters, which `Diagnosis::to_xml` detects.
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename = "diagnosis")]
-struct Record<'a> {
+#[must_use]
+pub struct DiagnosisView<'a> {
     code: Option<String>,
     category: Option<&'static str>,
     id: Option<u16>,
@@ -17,9 +26,41 @@ struct Record<'a> {
 }
 
 impl Diagnosis {
-    fn record(&self, verbose: bool) -> Record<'_> {
+    /// Borrow a serializable view that never includes details or the captured source,
+    /// even after [`Diagnosis::verbose`] or [`Diagnosis::show_all`]. Other fields
+    /// follow their visibility settings.
+    ///
+    /// Failure, reason and solution are not sanitized. Only interpolate values
+    /// that are safe to show.
+    ///
+    /// ```
+    /// let report = errxiom::Diagnosis::default()
+    ///     .failure("Could not load the note")
+    ///     .details("private path")
+    ///     .verbose(true);
+    /// let body = serde_json::to_value(report.public_view())?;
+    /// assert_eq!(body["failure"], "Could not load the note");
+    /// assert!(body["details"].is_null());
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    pub fn public_view(&self) -> DiagnosisView<'_> {
+        DiagnosisView {
+            details: None,
+            source_type: None,
+            source_message: None,
+            ..self.record(false)
+        }
+    }
+
+    /// Borrow a serializable view requesting details and source unless explicitly
+    /// disabled. It can expose private data, so keep it for trusted consumers.
+    pub fn verbose_view(&self) -> DiagnosisView<'_> {
+        self.record(true)
+    }
+
+    fn record(&self, verbose: bool) -> DiagnosisView<'_> {
         let d = self.visible(verbose);
-        Record {
+        DiagnosisView {
             code: (!d.code.is_empty()).then(|| d.code.to_string()),
             category: d.code.category,
             id: d.code.id,
@@ -34,6 +75,13 @@ impl Diagnosis {
 }
 
 // Both entry points use the same schema and preserve the serializer's error type.
+#[cfg(any(
+    feature = "json",
+    feature = "csv",
+    feature = "toml",
+    feature = "toon",
+    feature = "xml"
+))]
 macro_rules! export {
     ($normal:ident,$verbose:ident,$format:literal,$error:ty,$encode:path) => {
         impl Diagnosis {
@@ -81,7 +129,7 @@ export!(
 );
 
 #[cfg(feature = "csv")]
-fn csv_record(record: &Record<'_>) -> Result<String, csv::Error> {
+fn csv_record(record: &DiagnosisView<'_>) -> Result<String, csv::Error> {
     let mut bytes = Vec::new();
     {
         let mut writer = csv::Writer::from_writer(&mut bytes);
@@ -93,7 +141,7 @@ fn csv_record(record: &Record<'_>) -> Result<String, csv::Error> {
 }
 
 #[cfg(feature = "xml")]
-fn xml(record: &Record<'_>) -> Result<String, quick_xml::se::SeError> {
+fn xml(record: &DiagnosisView<'_>) -> Result<String, quick_xml::se::SeError> {
     // XML 1.0 cannot represent these characters even as numeric entities.
     for text in [
         record.category,

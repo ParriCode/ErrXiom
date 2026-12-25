@@ -144,6 +144,8 @@
 //! [`Diagnosis::compact`] produces a single line. Enable `color` for ANSI labels.
 //! Enable `json`, `csv`, `toml`, `toon` or `xml` for the corresponding
 //! `to_*` method on [`Diagnosis`]. All formats respect [`Diagnosis::verbose`].
+//! Enable `serde` alone for `Diagnosis::public_view` and `Diagnosis::verbose_view`,
+//! which work with any Serde serializer. The public view always omits details and source.
 
 extern crate self as errxiom;
 
@@ -155,6 +157,8 @@ mod visibility;
 
 pub use diagnosis::{Diagnose, Diagnosis, Technical};
 pub use errorcode::ErrorCode;
+#[cfg(feature = "serde")]
+pub use render::DiagnosisView;
 #[doc(hidden)]
 pub use result::LazyFormat;
 pub use result::{Result, ResultExt, Source};

@@ -16,11 +16,12 @@ repository = "https://github.com/ParriCode/ErrXiom"
 [features]
 default = []
 color = []
-json = ["dep:serde", "dep:serde_json"]
-csv = ["dep:serde", "dep:csv"]
-toml = ["dep:serde", "dep:toml"]
-toon = ["dep:serde", "dep:serde_toon"]
-xml = ["dep:serde", "dep:quick-xml", "quick-xml/serialize"]
+serde = ["dep:serde"]
+json = ["serde", "dep:serde_json"]
+csv = ["serde", "dep:csv"]
+toml = ["serde", "dep:toml"]
+toon = ["serde", "dep:serde_toon"]
+xml = ["serde", "dep:quick-xml", "quick-xml/serialize"]
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"], optional = true }
@@ -32,5 +33,6 @@ quick-xml = { version = "0.43.0", optional = true }
 errxiom-derive = { version = "0.2.1", path = "errxiom-derive" }
 
 [dev-dependencies]
+serde_json = "1.0.157"
 thiserror = "2.0.24"
 trybuild = "1.0.128"
