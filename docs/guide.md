@@ -222,13 +222,17 @@ impl From<errxiom::Diagnosis> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        // Choose the status from self.0.code if your API needs several.
-        (StatusCode::BAD_REQUEST, Json(self.0.public_view())).into_response()
+        // Replace AuthError with your own enum.
+        let status = match *self.0.code {
+            AuthError::SESSION_INVALID_CODE => StatusCode::UNAUTHORIZED,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, Json(self.0.public_view())).into_response()
     }
 }
 ```
 
-Handlers can then return `Result<T, ApiError>`. The view borrows the diagnosis, so call `.into_response()` before the diagnosis goes out of scope.
+Handlers can then return `Result<T, ApiError>`. The view borrows the diagnosis, so call `.into_response()` before the diagnosis goes out of scope. See [Recognize a code](#recognize-a-code) for the constants.
 
 ### Forward a wrapped error
 
@@ -310,6 +314,30 @@ assert_eq!(error.failure().as_deref(), Some("Could not set the server port"));
 ```
 
 Printed codes use a hyphen and at least three digits. The constant uses an underscore and must be a valid Rust identifier that doesn't collide with a variant. If you omit the category or the code, the other still shows; omit both and the header is plain `ERROR`.
+
+### Recognize a code
+
+Once an error becomes a `Diagnosis`, its original type is gone but `diagnosis.code` remains. Every variant with its own `#[code]` also gets an `ErrorCode` constant named after the variant, even if it has fields or no category:
+
+```rust
+let exit_status = match *diagnosis.code {
+    CliError::INVALID_PORT_CODE => 2,
+    CliError::INVALID_PORT_AT_CODE => 3,
+    _ => 1,
+};
+```
+
+| Constant | Type | Use it to |
+| --- | --- | --- |
+| `CliError::CLI_001` | `CliError` | Create a diagnosis. |
+| `CliError::INVALID_PORT_CODE` | `ErrorCode` | Recognize one later. |
+
+- Changing the number keeps the constant's name. Renaming the variant renames the constant, but not the printed code.
+- Acronyms stay together: `HTTPError` gives `HTTP_ERROR_CODE`. The derive rejects names that collide.
+- Transparent variants keep the inner code, so match on the inner enum's constant.
+- Codes are equal when category and number are equal, even across enums. Use a different category for each enum.
+
+`ErrorCode` is `Copy` and also works with `==`, sorting, `HashMap` and `HashSet`.
 
 ## Compile errors
 
