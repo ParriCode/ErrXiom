@@ -7,7 +7,7 @@ resolver = "3"
 [package]
 name = "errxiom"
 description = "Turn typed Rust errors into diagnostics with error codes, recovery advice, and structured output."
-version = "0.4.1"
+version = "0.4.3"
 edition = "2024"
 authors = ["Jose Luis Parrilla Fuentes <theparri@protonmail.com>"]
 license = "0BSD"
