@@ -36,7 +36,7 @@ fn check(d: &Diagnosis, normal: bool, requested: bool) {
 #[test]
 fn explicit_visibility_is_local_and_overrides_format_requests() {
     let error = Err::<(), _>(Problem::Invalid)
-        .diagnose_as(Problem::INPUT_001)
+        .diagnose_as(Problem::Invalid)
         .context("Read failed")
         .unwrap_err();
     let hidden = error.clone().verbose(false);
@@ -61,7 +61,7 @@ fn reclassification_preserves_source_suppression() {
         .unwrap_err()
         .source_visible(false);
     let d = Err::<(), _>(hidden)
-        .diagnose_as(Problem::INPUT_001)
+        .diagnose_as(Problem::Invalid)
         .unwrap_err();
     assert!(format!("{d:#}").contains("offset 42"));
     assert!(!format!("{d:#}").contains("bad input"));

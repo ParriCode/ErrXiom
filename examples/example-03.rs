@@ -18,7 +18,7 @@ enum CliError {
 }
 
 fn parse_port(input: &str) -> errxiom::Result<u16> {
-    input.parse().diagnose_as(CliError::CLI_001)
+    input.parse().diagnose_as(CliError::InvalidPort)
 }
 
 fn main() -> ExitCode {

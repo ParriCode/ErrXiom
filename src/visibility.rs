@@ -1,53 +1,42 @@
 //! Field selection shared by text renderers and structured exports.
 use crate::{Diagnosis, ErrorCode};
 
-const CATEGORY: u16 = 1 << 0;
-const CODE: u16 = 1 << 1;
-const FAILURE: u16 = 1 << 2;
-const REASON: u16 = 1 << 3;
-const SOLUTION: u16 = 1 << 4;
-const DETAILS: u16 = 1 << 5;
-const ERROR_LABEL: u16 = 1 << 6;
-const DEFAULTS: u16 = CATEGORY | CODE | FAILURE | REASON | SOLUTION;
-const SOURCE: u16 = 1 << 8;
-const SOURCE_SET: u16 = 1 << 9;
-const VERBOSE: u16 = DETAILS | SOURCE;
-const ALL_FIELDS: u16 = DEFAULTS | VERBOSE;
-const DETAILS_SET: u16 = 1 << 7;
-
 /// Per-diagnosis visibility. Technical details are hidden by default.
 #[derive(Debug, Clone, Copy)]
 #[must_use]
-pub struct Visibility(u16);
+pub struct Visibility {
+    error_label: bool,
+    category: bool,
+    code: bool,
+    failure: bool,
+    reason: bool,
+    solution: bool,
+    /// `None` follows the request of each output. An explicit choice wins over it.
+    details: Option<bool>,
+    source: Option<bool>,
+}
 
 impl Default for Visibility {
     fn default() -> Self {
-        Self(DEFAULTS | ERROR_LABEL)
-    }
-}
-
-impl Visibility {
-    fn set(&mut self, bits: u16, show: bool) {
-        if bits & DETAILS != 0 {
-            self.0 |= DETAILS_SET;
-        }
-        if bits & SOURCE != 0 {
-            self.0 |= SOURCE_SET;
-        }
-        if show {
-            self.0 |= bits;
-        } else {
-            self.0 &= !bits;
+        Self {
+            error_label: true,
+            category: true,
+            code: true,
+            failure: true,
+            reason: true,
+            solution: true,
+            details: None,
+            source: None,
         }
     }
 }
 
 macro_rules! field {
-    ($name:ident, $bits:ident, $doc:literal) => {
+    ($name:ident, [$($field:ident),+], $doc:literal) => {
         impl Visibility {
             #[doc = $doc]
             pub fn $name(mut self, show: bool) -> Self {
-                self.set($bits, show);
+                $(self.$field = show.into();)+
                 self
             }
         }
@@ -55,7 +44,7 @@ macro_rules! field {
             #[doc = $doc]
             #[must_use]
             pub fn $name(mut self, show: bool) -> Self {
-                self.visibility.set($bits, show);
+                self.visibility = self.visibility.$name(show);
                 self
             }
         }
@@ -64,51 +53,67 @@ macro_rules! field {
 
 field!(
     category_visible,
-    CATEGORY,
+    [category],
     "Show or hide the category prefix."
 );
 field!(
     code_visible,
-    CODE,
+    [code],
     "Show or hide the numeric ID independently of the category."
 );
-field!(failure_visible, FAILURE, "Show or hide the failed action.");
-field!(reason_visible, REASON, "Show or hide the reason.");
+field!(
+    failure_visible,
+    [failure],
+    "Show or hide the failed action."
+);
+field!(reason_visible, [reason], "Show or hide the reason.");
 field!(
     solution_visible,
-    SOLUTION,
+    [solution],
     "Show or hide the suggested solution."
 );
 field!(
     error_label_visible,
-    ERROR_LABEL,
+    [error_label],
     "Show or hide the ERROR prefix in text output. Independent of show_all and hide_all."
 );
 field!(
     verbose,
-    VERBOSE,
+    [details, source],
     "Show or hide technical details and the captured source."
 );
 field!(
     source_visible,
-    SOURCE,
+    [source],
     "Show or hide the captured source independently."
 );
 
 impl Visibility {
     /// Select every field, including technical details.
-    pub fn show_all(mut self) -> Self {
-        self.set(ALL_FIELDS, true);
-        self
+    pub fn show_all(self) -> Self {
+        self.all(true)
     }
 
     /// Hide every field. Leave the ERROR label setting unchanged.
-    pub fn hide_all(mut self) -> Self {
-        self.set(ALL_FIELDS, false);
-        self
+    pub fn hide_all(self) -> Self {
+        self.all(false)
+    }
+
+    fn all(self, show: bool) -> Self {
+        Self {
+            error_label: self.error_label,
+            category: show,
+            code: show,
+            failure: show,
+            reason: show,
+            solution: show,
+            details: Some(show),
+            source: Some(show),
+        }
     }
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct Visible<'a> {
     pub source: Option<&'a crate::Source>,
     pub error_label: bool,
@@ -135,25 +140,22 @@ impl Diagnosis {
     }
 
     pub(crate) fn visible(&self, requested: bool) -> Visible<'_> {
-        let mut mask = self.visibility.0;
-        if requested && mask & DETAILS_SET == 0 {
-            mask |= DETAILS;
-        }
-        if requested && mask & SOURCE_SET == 0 {
-            mask |= SOURCE;
-        }
-        let show = |field| mask & field != 0;
+        let show = self.visibility;
         Visible {
-            source: self.captured_source().filter(|_| show(SOURCE)),
-            error_label: show(ERROR_LABEL),
+            source: self
+                .captured_source()
+                .filter(|_| show.source.unwrap_or(requested)),
+            error_label: show.error_label,
             code: ErrorCode {
-                category: self.code.category.filter(|_| show(CATEGORY)),
-                id: self.code.id.filter(|_| show(CODE)),
+                category: self.code.category.filter(|_| show.category),
+                id: self.code.id.filter(|_| show.code),
             },
-            failure: self.failure.as_deref().filter(|_| show(FAILURE)),
-            reason: self.reason.as_deref().filter(|_| show(REASON)),
-            solution: self.solution.as_deref().filter(|_| show(SOLUTION)),
-            details: self.detail_text().filter(|_| show(DETAILS)),
+            failure: self.failure.as_deref().filter(|_| show.failure),
+            reason: self.reason.as_deref().filter(|_| show.reason),
+            solution: self.solution.as_deref().filter(|_| show.solution),
+            details: self
+                .detail_text()
+                .filter(|_| show.details.unwrap_or(requested)),
         }
     }
 }

@@ -47,34 +47,47 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-struct ApiError(errxiom::Diagnosis);
+#[derive(Debug, Error, Diagnose)]
+#[error(transparent)]
+#[diagnose(transparent)]
+enum ApiError {
+    Config(#[from] ConfigError),
+    File(#[from] FileError),
+}
 
-impl From<errxiom::Diagnosis> for ApiError {
-    fn from(diagnosis: errxiom::Diagnosis) -> Self {
-        Self(diagnosis)
+impl ApiError {
+    // No `_` arm: a new variant doesn't compile until it has a status.
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::Config(ConfigError::InvalidPort) => StatusCode::BAD_REQUEST,
+            Self::Config(ConfigError::MissingOption { .. }) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::File(FileError::Missing) => StatusCode::NOT_FOUND,
+            Self::File(FileError::Denied | FileError::Unreadable) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let diagnosis = self.0;
-        log(&diagnosis);
-        let status = match *diagnosis.code {
-            ConfigError::INVALID_PORT_CODE => StatusCode::BAD_REQUEST,
-            FileError::MISSING_CODE => StatusCode::NOT_FOUND,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
+        let status = self.status();
+        // Log the typed error while it still has its causes.
+        tracing::error!(code = %self.code(), error = &self as &dyn std::error::Error);
+        let diagnosis = self.diagnose();
         // The view borrows the diagnosis, so build the response here.
         (status, Json(diagnosis.public_view())).into_response()
     }
 }
 
 async fn set_port(input: String) -> Result<String, ApiError> {
-    let port = parse_port(&input, 1)?;
+    let port: u16 = input.parse().map_err(|_| ConfigError::InvalidPort)?;
     Ok(format!("Port {port}"))
 }
 ```
 
+- If handlers already return `errxiom::Result`, wrap the `Diagnosis` and match on
+  `*diagnosis.code`. That needs a `_` arm, which hides forgotten codes.
 - `public_view()` omits details and source even after `.verbose(true)`. It does not
   sanitize `failure`, `reason` or `solution`.
 - Hidden fields stay in the JSON as `null`, so the schema never changes.
@@ -84,7 +97,9 @@ async fn set_port(input: String) -> Result<String, ApiError> {
 
 ## Logs
 
-`tracing` needs no extra feature. Log what the client doesn't see:
+`tracing` needs no extra feature. With a typed error, log the error itself, as
+`into_response` does above. `tracing-subscriber` also prints its causes, but other
+subscribers may not. With only a `Diagnosis`, log what the client doesn't see:
 
 ```rust
 fn log(diagnosis: &errxiom::Diagnosis) {
@@ -97,8 +112,8 @@ fn log(diagnosis: &errxiom::Diagnosis) {
 }
 ```
 
-Reading fields directly ignores visibility settings. Leave out `details` and
-`source` if they may contain private data. For plain-text logs, use
+Reading fields directly ignores visibility settings. The source includes the text of
+every cause. Leave out `details` and `source` if they may contain private data. For plain-text logs, use
 `{:#}` with `diagnosis.compact()`, which escapes line breaks.
 
 ## Scripts and agents

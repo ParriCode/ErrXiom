@@ -17,7 +17,7 @@ enum Document {
 
 fn sample() -> Diagnosis {
     Err::<(), _>(Document::Missing)
-        .diagnose_as(Document::DOC_009)
+        .diagnose_as(Document::Missing)
         .context(FAILURE)
         .unwrap_err()
 }

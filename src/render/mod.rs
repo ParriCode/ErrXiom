@@ -2,7 +2,7 @@
 //! The caller selects the output stream and whether to include technical details.
 
 use crate::Diagnosis;
-use std::fmt;
+use std::fmt::{self, Write};
 
 #[cfg(feature = "serde")]
 mod export;
@@ -55,23 +55,15 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
     } else {
         ["ERROR", "Reason", "Solution", "Technical details", "Source"]
     };
-    let mut started = d.error_label;
-    if started {
-        f.write_str(labels[0])?;
+    let mut out = Output { f, started: false };
+    if d.error_label {
+        out.part("")?.write_str(labels[0])?;
     }
     if !d.code.is_empty() {
-        if started {
-            f.write_str(" ")?;
-        }
-        write!(f, "[{}]", d.code)?;
-        started = true;
+        write!(out.part(" ")?, "[{}]", d.code)?;
     }
     if let Some(text) = d.failure {
-        if started {
-            f.write_str(" ")?;
-        }
-        f.write_str(text)?;
-        started = true;
+        out.part(" ")?.write_str(text)?;
     }
     for (label, text) in [
         (labels[1], d.reason),
@@ -79,19 +71,13 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
         (labels[3], d.details),
     ] {
         if let Some(text) = text {
-            if started {
-                f.write_str("\n\n  ")?;
-            }
-            write!(f, "{label}\n    {text}")?;
-            started = true;
+            write!(out.part("\n\n  ")?, "{label}\n    {text}")?;
         }
     }
     if let Some(source) = d.source {
-        if started {
-            f.write_str("\n\n  ")?;
-        }
+        let f = out.part("\n\n  ")?;
         write!(f, "{}\n    {}\n    ", labels[4], source.kind)?;
-        inline(f, &source.message)?;
+        Inline(f).write_str(&source.message)?;
     }
     Ok(())
 }
@@ -99,28 +85,14 @@ fn multiline(d: &Diagnosis, f: &mut fmt::Formatter<'_>, color: bool) -> fmt::Res
 impl fmt::Display for Compact<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let d = self.0.visible(f.alternate());
-        let mut started = d.error_label;
-        if started {
-            f.write_str("ERROR")?;
+        let mut out = Output { f, started: false };
+        if d.error_label {
+            out.part("")?.write_str("ERROR")?;
         }
         if !d.code.is_empty() {
-            if started {
-                f.write_str(" ")?;
-            }
-            f.write_str("[")?;
-            started = true;
-            if let Some(category) = d.code.category {
-                inline(f, category)?;
-                if d.code.id.is_some() {
-                    f.write_str("-")?;
-                }
-            }
-            if let Some(id) = d.code.id {
-                write!(f, "{id:03}")?;
-            }
-            f.write_str("]")?;
+            write!(Inline(out.part(" ")?), "[{}]", d.code)?;
         }
-        for (sep, text) in [
+        for (separator, text) in [
             (" ", d.failure),
             (" | ", d.reason),
             (" | ", d.solution),
@@ -129,25 +101,42 @@ impl fmt::Display for Compact<'_> {
             (": ", d.source.map(|s| s.message.as_str())),
         ] {
             if let Some(text) = text {
-                if started {
-                    f.write_str(sep)?;
-                }
-                started = true;
-                inline(f, text)?;
+                Inline(out.part(separator)?).write_str(text)?;
             }
         }
         Ok(())
     }
 }
 
-fn inline(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    use fmt::Write;
-    for c in text.chars() {
-        if c.is_control() {
-            write!(f, "{}", c.escape_default())?;
-        } else {
-            f.write_char(c)?;
+/// Separates each part of the output from the one before it.
+struct Output<'a, 'b> {
+    f: &'a mut fmt::Formatter<'b>,
+    started: bool,
+}
+
+impl<'b> Output<'_, 'b> {
+    /// Start a part and return the formatter to write it.
+    fn part(&mut self, separator: &str) -> Result<&mut fmt::Formatter<'b>, fmt::Error> {
+        if std::mem::replace(&mut self.started, true) {
+            self.f.write_str(separator)?;
         }
+        Ok(self.f)
     }
-    Ok(())
+}
+
+/// Keeps text on one line by escaping its control characters.
+struct Inline<'a, 'b>(&'a mut fmt::Formatter<'b>);
+
+impl fmt::Write for Inline<'_, '_> {
+    // Write the text between control characters in one piece, because unbuffered
+    // outputs such as stderr make a system call for every write.
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let mut start = 0;
+        for (i, c) in text.char_indices().filter(|(_, c)| c.is_control()) {
+            self.0.write_str(&text[start..i])?;
+            write!(self.0, "{}", c.escape_default())?;
+            start = i + c.len_utf8();
+        }
+        self.0.write_str(&text[start..])
+    }
 }

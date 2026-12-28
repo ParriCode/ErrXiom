@@ -22,7 +22,8 @@ Read these when they apply:
 - [references/migrating.md](references/migrating.md): replacing `anyhow`, `Box<dyn Error>` or plain `thiserror`.
 
 The `*_CODE` constants, `public_view()` and `verbose_view()` need errxiom 0.4.1
-or later. Check `Cargo.toml` first.
+or later. `CODES` and captured causes need errxiom 0.5.1 or later. Check
+`Cargo.toml` first.
 
 ## 1. Define the guidance once
 
@@ -73,12 +74,15 @@ one are two variants because the advice differs.
   enum but cannot see other enums, and equal codes match each other.
 - Published codes are permanent: never reuse or renumber them. Rewording is free.
 
-The derive generates two kinds of constant:
+The derive generates these constants:
 
 | Constant | Type | Generated for | Use it to |
 | --- | --- | --- | --- |
-| `ConfigError::CFG_001` | `ConfigError` | Unit variants with category and code | **Create** a diagnosis |
 | `ConfigError::INVALID_PORT_CODE` | `ErrorCode` | Every variant with its own code, even with fields | **Recognize** one later |
+| `ConfigError::CODES` | `&[ErrorCode]` | Every enum, in declaration order | **List** its codes |
+
+Create errors with the variant itself, such as `ConfigError::InvalidPort`. Older
+code may use its alias `ConfigError::CFG_001`. Don't write new ones.
 
 ## 2. Reuse an entry, change the action
 
@@ -89,7 +93,7 @@ caller was doing:
 ```rust
 fn parse_port(input: &str, line: usize) -> errxiom::Result<u16> {
     input.parse().context_as(
-        ConfigError::CFG_001,
+        ConfigError::InvalidPort,
         lfmt!("Could not read the port on line {line}"),
     )
 }
@@ -140,9 +144,9 @@ enum FileError {
 
 fn classify_file(error: &io::Error) -> FileError {
     match error.kind() {
-        io::ErrorKind::NotFound => FileError::FILE_001,
-        io::ErrorKind::PermissionDenied => FileError::FILE_002,
-        _ => FileError::FILE_003,
+        io::ErrorKind::NotFound => FileError::Missing,
+        io::ErrorKind::PermissionDenied => FileError::Denied,
+        _ => FileError::Unreadable,
     }
 }
 
@@ -187,7 +191,7 @@ fn option<'a>(settings: &'a HashMap<String, String>, name: &str) -> errxiom::Res
 
 fn server_port(settings: &HashMap<String, String>) -> errxiom::Result<u16> {
     let port = option(settings, "port").context("Could not start the server")?;
-    port.parse().diagnose_as(ConfigError::CFG_001)
+    port.parse().diagnose_as(ConfigError::InvalidPort)
 }
 ```
 
@@ -197,8 +201,8 @@ Three traps:
    and advice of an existing `Diagnosis`. Write `.diagnose().context("...")`.
 2. **Every method taking an entry or a classifier replaces the code**, even on a
    `Diagnosis`. Classify once, near the failure. Above that, use only `.context()`.
-3. **Conversion drops the original error**, keeping its type name and text. Retry,
-   recover or read its fields first.
+3. **Conversion drops the original error**, keeping its type name, its text and the
+   text of its causes. Retry, recover or read its fields first.
 
 ## 5. Adjust a single diagnosis
 
@@ -254,9 +258,15 @@ enum AppError {
 - A transparent variant has exactly one field and no `#[code]`.
 - To override one message, repeat `#[diagnose(transparent)]` on the variant.
   Without it, the variant becomes a new local definition and loses the inner code.
-- Transparent variants get no constants. Match on the inner enum's.
+- Transparent variants get no constants and don't appear in `CODES`. Use the inner enum's.
 
-## 7. Decide by code, never by text
+## 7. Decide by variant or code, never by text
+
+| You have | Use |
+| --- | --- |
+| The enum | An exhaustive `match` without `_`, so a new variant doesn't compile until you handle it |
+| Only a `Diagnosis` | The `*_CODE` constants, with a safe `_` arm |
+| A need to cover every code, such as translations | `CODES` |
 
 ```rust
 fn exit_status(diagnosis: &errxiom::Diagnosis) -> u8 {
@@ -271,6 +281,19 @@ fn exit_status(diagnosis: &errxiom::Diagnosis) -> u8 {
 
 Hiding the code from output doesn't affect this. `ErrorCode` is `Copy` and works
 with `==`, `HashMap` and sorting, for example to count failures by code.
+
+`CODES` only lists the enum's own codes. Join the lists of each enum to check a
+whole application:
+
+```rust
+fn published_codes() -> Vec<String> {
+    [ConfigError::CODES, FileError::CODES, AppError::CODES]
+        .concat()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+```
 
 ## 8. Render once
 
@@ -311,6 +334,7 @@ fn missing_port_keeps_its_code_through_context() {
 - Could the user fix the problem from `reason` and `solution` alone?
 - Is any advice repeated that `.context_as()` or a classifier could share?
 - Does any code read messages, `to_string()` or `source_type` to decide?
+- Could a `match` on the enum replace a `match` on codes that needs `_`?
 - Does any later call replace a code that something above depends on?
 - Does `.context()` run on a typed error that should be diagnosed first?
 - Can details, source or `Debug` output reach an untrusted reader?

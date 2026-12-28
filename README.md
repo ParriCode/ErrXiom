@@ -80,7 +80,7 @@ Use `.context_as()` to supply the first line directly.
 ```rust
 fn average(total: u32, count: u32) -> errxiom::Result<u32> {
     divide(total, count)
-        .context_as(MathError::MATH_001, "Could not calculate the average")
+        .context_as(MathError::DivisionByZero, "Could not calculate the average")
 }
 ```
 
@@ -111,7 +111,8 @@ let status = match *diagnosis.code {
 };
 ```
 
-See [Recognize a code](docs/guide.md#recognize-a-code) for naming rules.
+`MathError::CODES` lists every code in the enum, for example to check that each
+one is translated. See [Recognize a code](docs/guide.md#recognize-a-code) for naming rules.
 
 ## Structured output for agents
 

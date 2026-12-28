@@ -16,7 +16,7 @@ enum Problem {
 #[test]
 fn visibility_is_resolved_per_field_at_render_time() {
     let d = Err::<(), _>(Problem::Missing)
-        .diagnose_as(Problem::DOC_042)
+        .diagnose_as(Problem::Missing)
         .context("OpenFailed")
         .unwrap_err();
     let default = "ERROR [DOC-042] OpenFailed | FileMissing | CheckPath";
@@ -104,4 +104,13 @@ fn visibility_is_resolved_per_field_at_render_time() {
         minimal.to_json().unwrap(),
         minimal.to_json_verbose().unwrap()
     );
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_diagnosis_stays_small() {
+    // Every fallible function returns this much. Grow it only on purpose.
+    // The layout is up to the compiler, so allow it to shrink.
+    assert!(size_of::<errxiom::Diagnosis>() <= 96);
+    assert!(size_of::<errxiom::Result<u32>>() <= 96);
 }

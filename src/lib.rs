@@ -31,7 +31,7 @@
 //!
 //! # Attach an action to a failure
 //!
-//! [`ResultExt`] captures the error type and Display text on failure.
+//! [`ResultExt`] captures the error type, Display text and causes on failure.
 //! Verbose output can expose private data. Use `.source_visible(false)` to suppress it.
 //! Propagate it with `?` and render it at the output boundary.
 //! Use the operation and the typed cause to select recovery advice.
@@ -62,10 +62,10 @@
 //!
 //! fn classify(kind: ErrorKind, launching: bool) -> Access {
 //!     match kind {
-//!         ErrorKind::NotFound if launching => Access::IO_002,
-//!         ErrorKind::NotFound => Access::IO_001,
-//!         ErrorKind::PermissionDenied => Access::IO_003,
-//!         _ => Access::IO_004,
+//!         ErrorKind::NotFound if launching => Access::Executable,
+//!         ErrorKind::NotFound => Access::Directory,
+//!         ErrorKind::PermissionDenied => Access::Denied,
+//!         _ => Access::Other,
 //!     }
 //! }
 //!
@@ -101,7 +101,7 @@
 //!     #[failure("Invalid input")]
 //!     Invalid,
 //! }
-//! let d = Input::CLI_001.diagnose().category_visible(false);
+//! let d = Input::Invalid.diagnose().category_visible(false);
 //! assert_eq!(d.to_string(), "ERROR [001] Invalid input");
 //! assert_eq!(d.hide_all().category_visible(true).to_string(), "ERROR [CLI]");
 //! ```

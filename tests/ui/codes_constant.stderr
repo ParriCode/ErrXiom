@@ -1,0 +1,5 @@
+error: Constant CODES conflicts with a variant
+ --> tests/ui/codes_constant.rs:4:5
+  |
+4 |     CODES,
+  |     ^^^^^

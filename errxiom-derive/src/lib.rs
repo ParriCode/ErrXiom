@@ -12,6 +12,8 @@ use std::collections::HashSet;
 #[derive(Default)]
 struct Catalog {
     constants: Tokens,
+    /// Elements of `CODES`, in declaration order.
+    codes: Tokens,
     ids: HashSet<u16>,
     code_names: HashSet<syn::Ident>,
 }
@@ -45,22 +47,26 @@ impl Arms {
     }
 }
 
+/// Message attributes, which share their names with the accessors they generate.
+const MESSAGES: [&str; 4] = ["failure", "reason", "solution", "details"];
+
 #[derive(Default)]
 struct MatchArms {
     codes: Arms,
-    failures: Arms,
-    reasons: Arms,
-    solutions: Arms,
-    details: Arms,
+    /// In the order of `MESSAGES`.
+    messages: [Arms; MESSAGES.len()],
     reports: Arms,
 }
 
 /// Derive diagnostics for an enum with an optional category and optional numeric codes.
-/// A coded unit variant with a category also defines a typed constant
-/// such as `Self::MATH_001`. The category must form a Rust identifier prefix.
+/// A coded unit variant with a category also defines an alias such as
+/// `Self::MATH_001`, so the category must form a Rust identifier prefix. Prefer
+/// the variant's own name in new code.
 /// Every variant with its own code, including those with fields, also defines an
 /// `ErrorCode` constant named after the variant, such as
 /// `Self::DIVISION_BY_ZERO_CODE` for `DivisionByZero`. Use it to match on a code.
+/// `Self::CODES` lists them in declaration order. It is empty without own codes and
+/// leaves out the codes that transparent variants forward.
 /// Optional failure, reason, solution and details templates accept named fields
 /// (`{name}`, including `{type}` or `{r#type}` for `r#type`) and tuple positions (`{0}`) implementing Display. Double braces
 /// escape literal braces. Use `#[diagnose(transparent)]` on a single-field
@@ -315,11 +321,17 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             combine(&mut errors, error);
         }
     }
+    if let Some(variant) = data.variants.iter().find(|v| v.ident == "CODES") {
+        combine(
+            &mut errors,
+            syn::Error::new_spanned(&variant.ident, "Constant CODES conflicts with a variant"),
+        );
+    }
     // Never emit partial matches when any variant failed validation.
     if let Some(errors) = errors {
         return Err(errors);
     }
-    Ok(generate_impl(input, &context, catalog.constants, arms))
+    Ok(generate_impl(input, &context, catalog, arms))
 }
 
 fn validate_category(category_literal: Option<&LitStr>) -> syn::Result<Tokens> {
@@ -356,19 +368,17 @@ fn resolve_runtime(name: &syn::Ident) -> syn::Result<Tokens> {
 fn is_transparent(variant: &syn::Variant, transparent_default: bool) -> syn::Result<bool> {
     let attrs = &variant.attrs;
     let explicit = transparent(attrs)?;
-    let local = attrs.iter().find(|attr| {
-        ["code", "failure", "reason", "solution", "details"]
-            .iter()
-            .any(|key| attr.path().is_ident(key))
-    });
-    if explicit && let Some(attr) = attrs.iter().find(|attr| attr.path().is_ident("code")) {
+    let find = |name: &str| attrs.iter().find(|attr| attr.path().is_ident(name));
+    let code = find("code");
+    if explicit && let Some(attr) = code {
         return Err(syn::Error::new_spanned(
             attr,
             "Transparent variants cannot override the error code",
         ));
     }
 
-    Ok(explicit || (transparent_default && local.is_none()))
+    let local = code.is_some() || MESSAGES.iter().any(|name| find(name).is_some());
+    Ok(explicit || (transparent_default && !local))
 }
 
 fn append_message(
@@ -410,12 +420,7 @@ fn expand_transparent(
     arms.codes.push(forward("code"));
     let mut overrides = Tokens::new();
     let mut action = quote!(__errxiom_action);
-    for (name, output) in [
-        ("failure", &mut arms.failures),
-        ("reason", &mut arms.reasons),
-        ("solution", &mut arms.solutions),
-        ("details", &mut arms.details),
-    ] {
+    for (name, output) in MESSAGES.into_iter().zip(&mut arms.messages) {
         if attrs.iter().any(|attr| attr.path().is_ident(name)) {
             append_message(output, variant, &pattern, name, errors);
             if name == "failure" {
@@ -557,6 +562,7 @@ fn expand_local(
                             id: ::core::option::Option::Some(#value),
                         };
                 });
+                catalog.codes.extend(quote!(Self::#constant,));
                 Some(quote!(#pattern => &Self::#constant,))
             }
             Err(error) => {
@@ -571,12 +577,7 @@ fn expand_local(
     // The runtime builds the report of every local variant.
     arms.reports.push(None);
 
-    for (name, output) in [
-        ("failure", &mut arms.failures),
-        ("reason", &mut arms.reasons),
-        ("solution", &mut arms.solutions),
-        ("details", &mut arms.details),
-    ] {
+    for (name, output) in MESSAGES.into_iter().zip(&mut arms.messages) {
         append_message(output, variant, &pattern, name, errors);
     }
     Ok(())
@@ -585,7 +586,7 @@ fn expand_local(
 fn generate_impl(
     input: &DeriveInput,
     context: &ExpansionContext<'_>,
-    constants: Tokens,
+    catalog: Catalog,
     arms: MatchArms,
 ) -> Tokens {
     let ExpansionContext {
@@ -609,31 +610,27 @@ fn generate_impl(
             }
         }
     });
-    let messages = [
-        ("failure", arms.failures),
-        ("reason", arms.reasons),
-        ("solution", arms.solutions),
-    ]
-    .into_iter()
-    .filter(|(_, arms)| !arms.is_empty())
-    .map(|(method, arms)| {
-        let method = quote::format_ident!("{}", method);
-        let body = arms.into_body(&none);
-        quote! {
-            fn #method(&self) -> #message {
-                #body
+    let messages = MESSAGES
+        .into_iter()
+        .zip(arms.messages)
+        .filter(|(_, arms)| !arms.is_empty())
+        .map(|(name, arms)| {
+            let body = arms.into_body(&none);
+            if name == "details" {
+                return quote! {
+                    fn details(&self) -> ::core::option::Option<::std::string::String> {
+                        let text: #message = #body;
+                        text.map(::std::borrow::Cow::into_owned)
+                    }
+                };
             }
-        }
-    });
-    let details = (!arms.details.is_empty()).then(|| {
-        let body = arms.details.into_body(&none);
-        quote! {
-            fn details(&self) -> ::core::option::Option<::std::string::String> {
-                let text: #message = #body;
-                text.map(::std::borrow::Cow::into_owned)
+            let method = quote::format_ident!("{}", name);
+            quote! {
+                fn #method(&self) -> #message {
+                    #body
+                }
             }
-        }
-    });
+        });
     // Only transparent variants need to replace the default report.
     let diagnose = (!arms.reports.is_empty()).then(|| {
         quote! {
@@ -647,19 +644,20 @@ fn generate_impl(
         .into_body(&quote!(#runtime::__build_diagnosis(self, __errxiom_action)));
 
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let catalog = (!constants.is_empty()).then(|| {
-        quote! {
-            impl #impl_generics #name #ty_generics #where_clause {
-                #constants
-            }
-        }
-    });
+    let Catalog {
+        constants, codes, ..
+    } = catalog;
     quote! {
-        #catalog
+        impl #impl_generics #name #ty_generics #where_clause {
+            #constants
+            /// Codes defined by this enum, in declaration order. Codes forwarded by
+            /// transparent variants are not included.
+            #[allow(dead_code)]
+            pub const CODES: &'static [#runtime::ErrorCode] = &[#codes];
+        }
         impl #impl_generics #runtime::Diagnose for #name #ty_generics #where_clause {
             #code
             #(#messages)*
-            #details
             #diagnose
 
             fn diagnose_with(&self, __errxiom_action: #message) -> #runtime::Diagnosis {
