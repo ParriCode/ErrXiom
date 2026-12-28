@@ -16,14 +16,43 @@ struct Catalog {
     code_names: HashSet<syn::Ident>,
 }
 
+/// Match arms for one method. Variants without an arm share one fallback.
+#[derive(Default)]
+struct Arms {
+    tokens: Tokens,
+    needs_fallback: bool,
+}
+
+impl Arms {
+    fn push(&mut self, arm: Option<Tokens>) {
+        match arm {
+            Some(arm) => self.tokens.extend(arm),
+            None => self.needs_fallback = true,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
+    fn into_body(self, fallback: &Tokens) -> Tokens {
+        let tokens = self.tokens;
+        if tokens.is_empty() {
+            return fallback.clone();
+        }
+        let fallback = self.needs_fallback.then(|| quote!(_ => #fallback,));
+        quote!(match self { #tokens #fallback })
+    }
+}
+
 #[derive(Default)]
 struct MatchArms {
-    codes: Tokens,
-    failures: Tokens,
-    reasons: Tokens,
-    solutions: Tokens,
-    details: Tokens,
-    reports: Tokens,
+    codes: Arms,
+    failures: Arms,
+    reasons: Arms,
+    solutions: Arms,
+    details: Arms,
+    reports: Arms,
 }
 
 /// Derive diagnostics for an enum with an optional category and optional numeric codes.
@@ -67,9 +96,9 @@ fn message_arm(
     variant: &syn::Variant,
     pattern: &proc_macro2::TokenStream,
     name: &str,
-) -> syn::Result<proc_macro2::TokenStream> {
+) -> syn::Result<Option<proc_macro2::TokenStream>> {
     let Some(text) = attribute::<LitStr>(&variant.attrs, name)? else {
-        return Ok(quote!(#pattern => ::core::option::Option::None,));
+        return Ok(None);
     };
     let template = text.value();
     if template.trim().is_empty() {
@@ -151,9 +180,9 @@ fn message_arm(
 
     if args.is_empty() {
         let literal = LitStr::new(&format.replace("{{", "{").replace("}}", "}"), text.span());
-        return Ok(
+        return Ok(Some(
             quote!(#pattern => ::core::option::Option::Some(::std::borrow::Cow::Borrowed(#literal)),),
-        );
+        ));
     }
 
     // Bind each requested field once, even when its value is used repeatedly.
@@ -170,11 +199,11 @@ fn message_arm(
     });
     let ident = &variant.ident;
     let format = LitStr::new(&format, text.span());
-    Ok(quote! {
+    Ok(Some(quote! {
         Self::#ident { #(#fields,)* .. } => ::core::option::Option::Some(
             ::std::borrow::Cow::Owned(::std::format!(#format, #(#args),*))
         ),
-    })
+    }))
 }
 
 fn transparent(attrs: &[Attribute]) -> syn::Result<bool> {
@@ -275,15 +304,11 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let transparent_default = transparent(&input.attrs)?;
     let mut catalog = Catalog::default();
     let mut arms = MatchArms::default();
-    let mut has_local = false;
 
     for variant in &data.variants {
         let result = match is_transparent(variant, transparent_default) {
             Ok(true) => expand_transparent(variant, &context.runtime, &mut arms, &mut errors),
-            Ok(false) => {
-                has_local = true;
-                expand_local(variant, &context, &mut catalog, &mut arms, &mut errors)
-            }
+            Ok(false) => expand_local(variant, &context, &mut catalog, &mut arms, &mut errors),
             Err(error) => Err(error),
         };
         if let Err(error) = result {
@@ -294,13 +319,7 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     if let Some(errors) = errors {
         return Err(errors);
     }
-    Ok(generate_impl(
-        input,
-        &context.runtime,
-        catalog.constants,
-        arms,
-        has_local,
-    ))
+    Ok(generate_impl(input, &context, catalog.constants, arms))
 }
 
 fn validate_category(category_literal: Option<&LitStr>) -> syn::Result<Tokens> {
@@ -353,14 +372,14 @@ fn is_transparent(variant: &syn::Variant, transparent_default: bool) -> syn::Res
 }
 
 fn append_message(
-    output: &mut Tokens,
+    output: &mut Arms,
     variant: &syn::Variant,
     pattern: &Tokens,
     name: &str,
     errors: &mut Option<syn::Error>,
 ) {
     match message_arm(variant, pattern, name) {
-        Ok(tokens) => output.extend(tokens),
+        Ok(arm) => output.push(arm),
         Err(error) => combine(errors, error),
     }
 }
@@ -386,9 +405,9 @@ fn expand_transparent(
     };
     let forward = |method: &str| {
         let method = quote::format_ident!("{}", method);
-        quote!(#pattern => #runtime::Diagnose::#method(__errxiom_inner),)
+        Some(quote!(#pattern => #runtime::Diagnose::#method(__errxiom_inner),))
     };
-    arms.codes.extend(forward("code"));
+    arms.codes.push(forward("code"));
     let mut overrides = Tokens::new();
     let mut action = quote!(__errxiom_action);
     for (name, output) in [
@@ -410,21 +429,21 @@ fn expand_transparent(
                 }
             });
         } else if name == "details" {
-            output.extend(quote!(#pattern => #runtime::Diagnose::details(__errxiom_inner).map(::std::borrow::Cow::Owned),));
+            output.push(Some(quote!(#pattern => #runtime::Diagnose::details(__errxiom_inner).map(::std::borrow::Cow::Owned),)));
         } else {
-            output.extend(forward(name));
+            output.push(forward(name));
         }
     }
     if overrides.is_empty() {
-        arms.reports.extend(
+        arms.reports.push(Some(
             quote!(#pattern => #runtime::Diagnose::diagnose_with(__errxiom_inner, #action),),
-        );
+        ));
     } else {
-        arms.reports.extend(quote!(#pattern => {
+        arms.reports.push(Some(quote!(#pattern => {
                     let mut report = #runtime::Diagnose::diagnose_with(__errxiom_inner, #action);
                     #overrides
                     report
-                },));
+                },)));
     }
 
     Ok(())
@@ -491,7 +510,13 @@ fn expand_local(
     } = context;
     let ident = &variant.ident;
     let attrs = &variant.attrs;
-    let id = if let Some(code) = attribute::<LitInt>(attrs, "code")? {
+    // Match the variant without reading potentially sensitive payloads.
+    let pattern = match &variant.fields {
+        Fields::Unit => quote!(Self::#ident),
+        Fields::Unnamed(_) => quote!(Self::#ident(..)),
+        Fields::Named(_) => quote!(Self::#ident { .. }),
+    };
+    let code_arm = if let Some(code) = attribute::<LitInt>(attrs, "code")? {
         let value = code.base10_parse::<u16>()?;
         if !catalog.ids.insert(value) {
             return Err(syn::Error::new_spanned(
@@ -520,7 +545,6 @@ fn expand_local(
                 pub const #constant: Self = Self::#ident;
             });
         }
-        let id = quote!(::core::option::Option::Some(#value));
         match code_constant(ident, variant_names, &mut catalog.code_names) {
             Ok(constant) => {
                 let doc = format!("Code of [`Self::{ident}`], for comparisons and patterns.");
@@ -528,25 +552,24 @@ fn expand_local(
                     #[doc = #doc]
                     #[allow(dead_code, non_upper_case_globals)]
                     pub const #constant: #runtime::ErrorCode =
-                        #runtime::ErrorCode { category: #category, id: #id };
+                        #runtime::ErrorCode {
+                            category: #category,
+                            id: ::core::option::Option::Some(#value),
+                        };
                 });
+                Some(quote!(#pattern => &Self::#constant,))
             }
-            Err(error) => combine(errors, error),
+            Err(error) => {
+                combine(errors, error);
+                None
+            }
         }
-        id
     } else {
-        quote!(::core::option::Option::None)
+        None
     };
-
-    // Match the variant without reading potentially sensitive payloads.
-    let pattern = match &variant.fields {
-        Fields::Unit => quote!(Self::#ident),
-        Fields::Unnamed(_) => quote!(Self::#ident(..)),
-        Fields::Named(_) => quote!(Self::#ident { .. }),
-    };
-    arms.codes.extend(quote! {
-        #pattern => &#runtime::ErrorCode { category: #category, id: #id },
-    });
+    arms.codes.push(code_arm);
+    // The runtime builds the report of every local variant.
+    arms.reports.push(None);
 
     for (name, output) in [
         ("failure", &mut arms.failures),
@@ -561,33 +584,67 @@ fn expand_local(
 
 fn generate_impl(
     input: &DeriveInput,
-    runtime: &Tokens,
+    context: &ExpansionContext<'_>,
     constants: Tokens,
     arms: MatchArms,
-    has_local: bool,
 ) -> Tokens {
-    let name = &input.ident;
-    let MatchArms {
-        codes,
-        failures,
-        reasons,
-        solutions,
-        details,
-        mut reports,
-    } = arms;
-    if has_local {
-        reports.extend(quote!(_ => {
-            let mut report = #runtime::Diagnosis::default();
-            report.code = #runtime::Diagnose::code(self);
-            report.failure = __errxiom_action.or_else(|| #runtime::Diagnose::failure(self));
-            report.reason = #runtime::Diagnose::reason(self);
-            report.solution = #runtime::Diagnose::solution(self);
-            if let ::core::option::Option::Some(message) = #runtime::Diagnose::details(self) {
-                report = report.details(message);
+    let ExpansionContext {
+        name,
+        runtime,
+        category,
+        category_literal,
+        ..
+    } = context;
+    let none = quote!(::core::option::Option::None);
+    let message = quote!(::core::option::Option<::std::borrow::Cow<'static, str>>);
+
+    // Skip every method that would only repeat its default from the trait.
+    let code = (!arms.codes.is_empty() || category_literal.is_some()).then(|| {
+        let body = arms
+            .codes
+            .into_body(&quote!(&#runtime::ErrorCode { category: #category, id: #none }));
+        quote! {
+            fn code(&self) -> &'static #runtime::ErrorCode {
+                #body
             }
-            report
-        }));
-    }
+        }
+    });
+    let messages = [
+        ("failure", arms.failures),
+        ("reason", arms.reasons),
+        ("solution", arms.solutions),
+    ]
+    .into_iter()
+    .filter(|(_, arms)| !arms.is_empty())
+    .map(|(method, arms)| {
+        let method = quote::format_ident!("{}", method);
+        let body = arms.into_body(&none);
+        quote! {
+            fn #method(&self) -> #message {
+                #body
+            }
+        }
+    });
+    let details = (!arms.details.is_empty()).then(|| {
+        let body = arms.details.into_body(&none);
+        quote! {
+            fn details(&self) -> ::core::option::Option<::std::string::String> {
+                let text: #message = #body;
+                text.map(::std::borrow::Cow::into_owned)
+            }
+        }
+    });
+    // Only transparent variants need to replace the default report.
+    let diagnose = (!arms.reports.is_empty()).then(|| {
+        quote! {
+            fn diagnose(&self) -> #runtime::Diagnosis {
+                #runtime::Diagnose::diagnose_with(self, #none)
+            }
+        }
+    });
+    let report = arms
+        .reports
+        .into_body(&quote!(#runtime::__build_diagnosis(self, __errxiom_action)));
 
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let catalog = (!constants.is_empty()).then(|| {
@@ -600,34 +657,13 @@ fn generate_impl(
     quote! {
         #catalog
         impl #impl_generics #runtime::Diagnose for #name #ty_generics #where_clause {
-            fn code(&self) -> &'static #runtime::ErrorCode {
-                match self { #codes }
-            }
+            #code
+            #(#messages)*
+            #details
+            #diagnose
 
-            fn failure(&self) -> ::core::option::Option<::std::borrow::Cow<'static, str>> {
-                match self { #failures }
-            }
-
-            fn reason(&self) -> ::core::option::Option<::std::borrow::Cow<'static, str>> {
-                match self { #reasons }
-            }
-
-            fn solution(&self) -> ::core::option::Option<::std::borrow::Cow<'static, str>> {
-                match self { #solutions }
-            }
-
-            fn details(&self) -> ::core::option::Option<::std::string::String> {
-                let text: ::core::option::Option<::std::borrow::Cow<'static, str>> =
-                    match self { #details };
-                text.map(::std::borrow::Cow::into_owned)
-            }
-
-            fn diagnose(&self) -> #runtime::Diagnosis {
-                #runtime::Diagnose::diagnose_with(self, ::core::option::Option::None)
-            }
-
-            fn diagnose_with(&self, __errxiom_action: ::core::option::Option<::std::borrow::Cow<'static, str>>) -> #runtime::Diagnosis {
-                match self { #reports }
+            fn diagnose_with(&self, __errxiom_action: #message) -> #runtime::Diagnosis {
+                #report
             }
         }
     }

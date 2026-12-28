@@ -26,20 +26,11 @@ fn check(d: &Diagnosis, normal: bool, requested: bool) {
         verify(d.colored().to_string(), normal);
         verify(format!("{:#}", d.colored()), requested);
     }
-    macro_rules! export {
-        ($feature:literal, $default:ident, $explicit:ident) => {
-            #[cfg(feature = $feature)]
-            {
-                verify(d.$default().unwrap(), normal);
-                verify(d.$explicit().unwrap(), requested);
-            }
-        };
+    #[cfg(feature = "json")]
+    {
+        verify(d.to_json().unwrap(), normal);
+        verify(d.to_json_verbose().unwrap(), requested);
     }
-    export!("json", to_json, to_json_verbose);
-    export!("toml", to_toml, to_toml_verbose);
-    export!("xml", to_xml, to_xml_verbose);
-    export!("csv", to_csv, to_csv_verbose);
-    export!("toon", to_toon, to_toon_verbose);
 }
 
 #[test]

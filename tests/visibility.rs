@@ -68,14 +68,6 @@ fn visibility_is_resolved_per_field_at_render_time() {
             assert_eq!(data["category"], serde_json::json!(on(0).then_some("DOC")));
             check(data.to_string());
         }
-        #[cfg(feature = "csv")]
-        check(d.to_csv().unwrap());
-        #[cfg(feature = "toml")]
-        check(d.to_toml().unwrap());
-        #[cfg(feature = "xml")]
-        check(d.to_xml().unwrap());
-        #[cfg(feature = "toon")]
-        check(d.to_toon().unwrap());
 
         let partial = d
             .category_visible(false)

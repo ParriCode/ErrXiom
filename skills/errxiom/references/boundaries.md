@@ -103,21 +103,25 @@ Reading fields directly ignores visibility settings. Leave out `details` and
 
 ## Scripts and agents
 
-Give machines structured output and a stable code. Each format is a Cargo
-feature: `json`, `csv`, `toml`, `toon` or `xml`. TOON is compact and suits
-language models.
+Give machines structured output and a stable code. Enable the `json` feature and
+call `d.to_json()?`. It writes one line. Formatted for reading:
 
-```text
-code: CFG-001
-category: CFG
-id: 1
-failure: Could not read the port on line 12
-reason: The port must be a whole number between 0 and 65535.
-solution: Try a port such as 8080.
-details: null
-source_type: null
-source_message: null
+```json
+{
+  "code": "CFG-001",
+  "category": "CFG",
+  "id": 1,
+  "failure": "Could not read the port on line 12",
+  "reason": "The port must be a whole number between 0 and 65535.",
+  "solution": "Try a port such as 8080.",
+  "details": null,
+  "source_type": null,
+  "source_message": null
+}
 ```
 
-`to_*()` follows the diagnosis settings. `to_*_verbose()` also requests details
-and source unless they were explicitly hidden.
+`to_json()` follows the diagnosis settings. `to_json_verbose()` also requests
+details and source unless they were explicitly hidden.
+
+For any other format, enable `serde`, add the serializer to the application and
+pass it a view, such as `toml::to_string(&d.public_view())?`.

@@ -115,21 +115,25 @@ See [Recognize a code](docs/guide.md#recognize-a-code) for naming rules.
 
 ## Structured output for agents
 
-Enable the `toon` feature and call `error.to_toon()?` to export the division error.
+Enable the `json` feature and call `error.to_json()?` to export the division error
+on one line. Formatted for reading:
 
-```text
-code: MATH-001
-category: MATH
-id: 1
-failure: Could not divide
-reason: Cannot divide by zero.
-solution: Use a non-zero divisor.
-details: null
-source_type: null
-source_message: null
+```json
+{
+  "code": "MATH-001",
+  "category": "MATH",
+  "id": 1,
+  "failure": "Could not divide",
+  "reason": "Cannot divide by zero.",
+  "solution": "Use a non-zero divisor.",
+  "details": null,
+  "source_type": null,
+  "source_message": null
+}
 ```
 
-[Other output formats](docs/guide.md#choose-an-output-format) include JSON, CSV, TOML and XML.
+For [other formats](docs/guide.md#use-another-format), enable `serde` and use the
+serializer you prefer.
 
 For web APIs, enable `serde` and serialize `error.public_view()`, which never
 includes details or the original error. See the

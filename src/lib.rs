@@ -134,7 +134,7 @@
 //! ```
 //!
 //! An explicit `.verbose(false)` overrides `{:#}` or
-//! `to_*_verbose`. Without an override, those formats request details and source.
+//! `to_json_verbose`. Without an override, those formats request details and source.
 //! Hidden fields remain available through `Debug`, including when `main`
 //! returns `Err(diagnosis)`. For user-facing output, print with `Display`
 //! and return [`std::process::ExitCode::FAILURE`].
@@ -142,10 +142,10 @@
 //! # Cargo features
 //!
 //! [`Diagnosis::compact`] produces a single line. Enable `color` for ANSI labels.
-//! Enable `json`, `csv`, `toml`, `toon` or `xml` for the corresponding
-//! `to_*` method on [`Diagnosis`]. All formats respect [`Diagnosis::verbose`].
-//! Enable `serde` alone for `Diagnosis::public_view` and `Diagnosis::verbose_view`,
-//! which work with any Serde serializer. The public view always omits details and source.
+//! Enable `serde` for `Diagnosis::public_view` and `Diagnosis::verbose_view`, which
+//! work with any Serde serializer. The public view always omits details and source.
+//! Enable `json` for `Diagnosis::to_json` and `Diagnosis::to_json_verbose`, which
+//! respect [`Diagnosis::verbose`].
 
 extern crate self as errxiom;
 
@@ -155,6 +155,8 @@ pub mod render;
 mod result;
 mod visibility;
 
+#[doc(hidden)]
+pub use diagnosis::build as __build_diagnosis;
 pub use diagnosis::{Diagnose, Diagnosis, Technical};
 pub use errorcode::ErrorCode;
 #[cfg(feature = "serde")]

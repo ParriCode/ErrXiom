@@ -13,5 +13,5 @@ status 1 when the input triggers an error.
   `cargo run --example example-03 -- 70000 --verbose`
 - [04 · Dynamic guidance](example-04.rs) selects advice by I/O error kind.
   `cargo run --example example-04 -- .`
-- [05 · Output formats](example-05.rs) renders one diagnosis in every format.
+- [05 · Output formats](example-05.rs) renders one diagnosis as text, compact, colored and JSON output.
   `cargo run --all-features --example example-05 -- -v`

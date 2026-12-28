@@ -116,19 +116,26 @@ pub trait Diagnose: Error {
 
     /// Build a value the caller can customize before rendering.
     fn diagnose(&self) -> Diagnosis {
-        Diagnosis {
-            code: self.code(),
-            failure: self.failure(),
-            reason: self.reason(),
-            solution: self.solution(),
-            technical: self.details().map(|message| {
-                Box::new(Technical {
-                    details: Some(message.into_boxed_str()),
-                    source: None,
-                })
-            }),
-            visibility: Default::default(),
-        }
+        build(self, None)
+    }
+}
+
+/// Build a report from the accessors. An action replaces the failure without
+/// evaluating it. Derived implementations call this too.
+#[doc(hidden)]
+pub fn build<E: Diagnose + ?Sized>(error: &E, action: Option<Cow<'static, str>>) -> Diagnosis {
+    Diagnosis {
+        code: error.code(),
+        failure: action.or_else(|| error.failure()),
+        reason: error.reason(),
+        solution: error.solution(),
+        technical: error.details().map(|message| {
+            Box::new(Technical {
+                details: Some(message.into_boxed_str()),
+                source: None,
+            })
+        }),
+        visibility: Default::default(),
     }
 }
 
