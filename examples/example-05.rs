@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .skip(1)
         .any(|arg| arg == "-v" || arg == "--verbose");
     let error = divide(10, 0)
-        .context_as(MathError::MATH_001, "Could not calculate the average")
+        .context_as(MathError::DivisionByZero, "Could not calculate the average")
         .expect_err("the example deliberately uses a zero divisor");
     let diagnosis = error.verbose(verbose);
     println!("{diagnosis}");

@@ -34,10 +34,10 @@ enum IoError {
 
 fn classify_io(error: &io::Error) -> IoError {
     match error.kind() {
-        io::ErrorKind::NotFound => IoError::IO_001,
-        io::ErrorKind::PermissionDenied => IoError::IO_002,
-        io::ErrorKind::NotADirectory => IoError::IO_003,
-        _ => IoError::IO_004,
+        io::ErrorKind::NotFound => IoError::Missing,
+        io::ErrorKind::PermissionDenied => IoError::Denied,
+        io::ErrorKind::NotADirectory => IoError::NotDirectory,
+        _ => IoError::Other,
     }
 }
 

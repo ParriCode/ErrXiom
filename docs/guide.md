@@ -29,7 +29,7 @@ use errxiom::{Diagnose, ResultExt};
 use std::{env, process::ExitCode};
 use thiserror::Error;
 
-// Define the guidance once. The derive also generates CliError::CLI_001.
+// Define the guidance once. The derive also generates CliError::InvalidPort.
 #[derive(Debug, Error, Diagnose)]
 #[category("CLI")]
 enum CliError {
@@ -44,7 +44,7 @@ enum CliError {
 
 fn parse_port(input: &str) -> errxiom::Result<u16> {
     // Keep valid ports unchanged. Give every parsing failure the same advice.
-    input.parse().diagnose_as(CliError::CLI_001)
+    input.parse().diagnose_as(CliError::InvalidPort)
 }
 
 fn main() -> ExitCode {
@@ -109,22 +109,36 @@ Construct it with `CliError::InvalidPortAt { line: 12 }`. Use `{name}` for named
 
 ### Choose a method
 
+Start with the first two. They cover most code:
+
 | Method | Use it when |
 | --- | --- |
 | `.diagnose()` | The error implements `Diagnose` and already has the right guidance. |
-| `.diagnose_as(entry)` | One entry covers every failure of the operation. |
-| `.diagnose_by(select)` | The original error decides the entry. |
-| `.context(action)` | You only need an action, or want to change it on a diagnosis. |
-| `.context_as(entry, action)` | You know the entry but want a different first line. |
-| `.context_by(select, action)` | You need to select the entry and set the first line. |
+| `.context_as(entry, action)` | The error comes from another library, or your caller needs a different first line. |
 
-- `entry` is a value implementing `Diagnose`, such as `CliError::CLI_001`.
+Add these when you need them:
+
+| Method | Use it when |
+| --- | --- |
+| `.context(action)` | You already have a diagnosis and only want to change its first line. |
+| `.diagnose_as(entry)` | You want the entry exactly as it is, including its first line. |
+
+And these when the advice depends on what failed:
+
+| Method | Use it when |
+| --- | --- |
+| `.context_by(select, action)` | The original error decides the entry, and you set the first line. |
+| `.diagnose_by(select)` | The original error decides the entry. |
+
+> **Don't call `.context()` directly on a typed error.** It drops the error's code and advice. Write `.diagnose().context("...")`.
+
+- `entry` is a value implementing `Diagnose`, such as `CliError::InvalidPort`.
 - `select` is an `FnOnce(&E) -> D` where `D: Diagnose`. It runs only on failure.
 - `action` becomes the `failure` message: a string literal, `String`, `Cow<'static, str>` or `lfmt!`.
 
 These methods come from `ResultExt`, which turns `Result<T, E>` into `errxiom::Result<T>` (an alias for `Result<T, Diagnosis>`). `E` must implement `std::error::Error + 'static`.
 
-The original error is classified, its text is captured and then it is dropped. To keep it, call `error.diagnose()` on a typed error: it borrows it and returns an owned diagnosis.
+The original error is classified, its text is captured together with the text of its causes, and then it is dropped. To keep it, call `error.diagnose()` on a typed error: it borrows it and returns an owned diagnosis.
 
 ### Change the first line
 
@@ -133,7 +147,7 @@ Suppose the port now comes from a configuration file. Keep the range and solutio
 ```rust
 fn parse_setting(input: &str, line: usize) -> errxiom::Result<u16> {
     input.parse().context_as(
-        CliError::CLI_001,
+        CliError::InvalidPort,
         errxiom::lfmt!("Could not read the port on line {line}"),
     )
 }
@@ -152,10 +166,10 @@ use std::io::{self, ErrorKind};
 
 fn classify_io(error: &io::Error) -> IoError {
     match error.kind() {
-        ErrorKind::NotFound => IoError::IO_001,
-        ErrorKind::PermissionDenied => IoError::IO_002,
-        ErrorKind::NotADirectory => IoError::IO_003,
-        _ => IoError::IO_004,
+        ErrorKind::NotFound => IoError::Missing,
+        ErrorKind::PermissionDenied => IoError::Denied,
+        ErrorKind::NotADirectory => IoError::NotDirectory,
+        _ => IoError::Other,
     }
 }
 
@@ -219,32 +233,66 @@ Enable the `serde` feature to pass a diagnosis to any Serde consumer, such as th
 
 Both use the same fields as `to_json()` and respect the other visibility settings. They don't sanitize `failure`, `reason` or `solution`, so only interpolate values safe to show.
 
-In Axum, wrap the diagnosis in your own type so handlers can use `?`:
+In Axum, return your enum from the handlers and choose the status with a `match` that has no `_` arm. A new variant then won't compile until you give it a status:
 
 ```rust,ignore
 use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
+use errxiom::Diagnose;
 
-struct ApiError(errxiom::Diagnosis);
+#[derive(Debug, thiserror::Error, Diagnose)]
+#[category("API")]
+enum ApiError {
+    #[error("no active session")]
+    #[code(1)]
+    #[failure("You need to sign in")]
+    #[solution("Sign in and try again.")]
+    SessionRequired,
 
-impl From<errxiom::Diagnosis> for ApiError {
-    fn from(diagnosis: errxiom::Diagnosis) -> Self {
-        Self(diagnosis)
+    #[error("note {0} not found")]
+    #[code(2)]
+    #[failure("Could not find the note")]
+    #[solution("Check the address.")]
+    NoteNotFound(u32),
+
+    #[error("could not read the notes")]
+    #[code(3)]
+    #[failure("Could not complete the request")]
+    #[solution("Try again later.")]
+    Storage(#[from] std::io::Error),
+}
+
+impl ApiError {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::SessionRequired => StatusCode::UNAUTHORIZED,
+            Self::NoteNotFound(_) => StatusCode::NOT_FOUND,
+            Self::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        // Replace AuthError with your own enum.
-        let status = match *self.0.code {
-            AuthError::SESSION_INVALID_CODE => StatusCode::UNAUTHORIZED,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        (status, Json(self.0.public_view())).into_response()
+        let status = self.status();
+        let diagnosis = self.diagnose();
+        (status, Json(diagnosis.public_view())).into_response()
     }
 }
 ```
 
-Handlers can then return `Result<T, ApiError>`. The view borrows the diagnosis, so call `.into_response()` before the diagnosis goes out of scope. See [Recognize a code](#recognize-a-code) for the constants.
+Handlers return `Result<T, ApiError>`. To combine several enums, [forward them](#forward-a-wrapped-error) from `ApiError` and match on the inner enum too.
+
+If you only have a `Diagnosis`, the enum is gone. Match on [its code](#recognize-a-code) instead:
+
+```rust,ignore
+let status = match *diagnosis.code {
+    ApiError::SESSION_REQUIRED_CODE => StatusCode::UNAUTHORIZED,
+    ApiError::NOTE_NOT_FOUND_CODE => StatusCode::NOT_FOUND,
+    _ => StatusCode::INTERNAL_SERVER_ERROR,
+};
+```
+
+Here the compiler can't tell you about a missing code, so `_` hides any you forget.
 
 ### Log a diagnosis
 
@@ -260,6 +308,17 @@ tracing::error!(
 ```
 
 Reading fields directly ignores visibility settings. Leave out `details` and `source` if they might contain secrets.
+
+`result.diagnose()` captures the original error and its causes, but `error.diagnose()` doesn't, because you still have the error. Log that error directly. `tracing-subscriber` prints its causes too:
+
+```rust,ignore
+tracing::error!(
+    code = %error.code(),
+    error = &error as &dyn std::error::Error,
+);
+```
+
+Other subscribers may print only the first message. In that case, follow `error.source()` yourself.
 
 ### Forward a wrapped error
 
@@ -311,9 +370,9 @@ eprintln!("{brief}"); // ERROR [001] Could not set the server port
 
 The other toggles are `.category_visible()`, `.reason_visible()` and `.solution_visible()`. The `ERROR` label is not affected by the presets; hide it with `.error_label_visible(false)`, for example when your logger already prints a severity.
 
-`.captured_source()` and `.detail_text()` borrow the source and details regardless of visibility. The source is a text snapshot (type name and `Display` output) and cannot be downcast.
+`.captured_source()` and `.detail_text()` borrow the source and details regardless of visibility. The source is a text snapshot and cannot be downcast. It holds the type name and the `Display` output of the error and its causes, such as `request failed: connect error: dns error`. A cause that the text already ends with is not repeated.
 
-> **Privacy:** hidden is not removed. `{:?}`, `dbg!` and returning `Err(diagnosis)` from `main` use `Debug`, which can reveal details and source even in release builds. Print with `eprintln!("{error}")` and return `ExitCode::FAILURE`. If the source might contain credentials, don't capture it: `.map_err(|_| CliError::CLI_001.diagnose())`.
+> **Privacy:** hidden is not removed. `{:?}`, `dbg!` and returning `Err(diagnosis)` from `main` use `Debug`, which can reveal details and source even in release builds. Print with `eprintln!("{error}")` and return `ExitCode::FAILURE`. If the source might contain credentials, don't capture it: `.map_err(|_| CliError::InvalidPort.diagnose())`.
 
 ## Reference
 
@@ -332,15 +391,15 @@ All are optional. `category` goes on the enum; the rest go on variants.
 
 ### Codes and constants
 
-A variant without fields that has a category and an explicit code gets a constant: `CliError::CLI_001` is the same as `CliError::InvalidPort`.
-
 ```rust
-let error = CliError::CLI_001;
+let error = CliError::InvalidPort;
 assert_eq!(error.code().to_string(), "CLI-001");
 assert_eq!(error.failure().as_deref(), Some("Could not set the server port"));
 ```
 
-Printed codes use a hyphen and at least three digits. The constant uses an underscore and must be a valid Rust identifier that doesn't collide with a variant. If you omit the category or the code, the other still shows; omit both and the header is plain `ERROR`.
+Printed codes use a hyphen and at least three digits. If you omit the category or the code, the other still shows; omit both and the header is plain `ERROR`.
+
+Older code may use `CliError::CLI_001`, an alias of `CliError::InvalidPort`. The derive still generates one for each coded variant without fields, so the category of those enums must be valid in a Rust constant name. Prefer the variant: it says what happened and also works with fields.
 
 ### Recognize a code
 
@@ -354,9 +413,9 @@ let exit_status = match *diagnosis.code {
 };
 ```
 
-| Constant | Type | Use it to |
+| Name | Type | Use it to |
 | --- | --- | --- |
-| `CliError::CLI_001` | `CliError` | Create a diagnosis. |
+| `CliError::InvalidPort` | `CliError` | Create a diagnosis. |
 | `CliError::INVALID_PORT_CODE` | `ErrorCode` | Recognize one later. |
 
 - Changing the number keeps the constant's name. Renaming the variant renames the constant, but not the printed code.
@@ -365,6 +424,20 @@ let exit_status = match *diagnosis.code {
 - Codes are equal when category and number are equal, even across enums. Use a different category for each enum.
 
 `ErrorCode` is `Copy` and also works with `==`, sorting, `HashMap` and `HashSet`.
+
+#### List every code
+
+`CODES` contains the enum's own codes, for example to check that each one has a translation:
+
+```rust
+for code in CliError::CODES {
+    println!("{code}"); // CLI-001, then CLI-002.
+}
+```
+
+It follows the declaration order and is empty if the enum defines no codes. Transparent variants are left out, because their codes belong to the inner enum. To cover a whole application, join the lists of each enum.
+
+The derive reserves the name `CODES`, so an enum can't have a variant or its own constant called that.
 
 ## Compile errors
 

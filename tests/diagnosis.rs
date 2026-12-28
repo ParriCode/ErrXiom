@@ -272,7 +272,7 @@ fn logger_supplies_severity_without_leading_separators() {
 fn catalog_context_keeps_the_original_typed_error_private() {
     let source = missing("private_marker");
     let report = Err::<(), _>(source)
-        .diagnose_as(NoteError::DOC_003)
+        .diagnose_as(NoteError::Internal)
         .context("Could not load notes".to_owned())
         .unwrap_err();
     assert!(report.source().is_none());

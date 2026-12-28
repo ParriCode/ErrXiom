@@ -1,6 +1,6 @@
 //! Turn failed operations into diagnostics without retaining the error object.
 use crate::{Diagnose, Diagnosis};
-use std::{borrow::Cow, error::Error};
+use std::{any::type_name, borrow::Cow, error::Error, fmt::Write};
 
 /// An operation whose failure is ready to render.
 pub type Result<T> = std::result::Result<T, Diagnosis>;
@@ -29,12 +29,14 @@ impl<F: FnOnce() -> String> From<LazyFormat<F>> for Cow<'static, str> {
     }
 }
 
-/// Original type name and Display text. Both may contain private information.
+/// Original type name and text, including its causes. Both may contain private information.
 #[derive(Debug, Clone)]
 pub struct Source {
     /// Diagnostic type name, which may change between builds.
     pub kind: &'static str,
-    /// Original error text, captured once on failure.
+    /// Display text of the original error and its [`Error::source`] chain, joined
+    /// with `: `. A cause that the text already ends with is not repeated, and
+    /// only the first 32 are read. Captured once on failure.
     pub message: String,
 }
 
@@ -68,21 +70,56 @@ pub trait ResultExt<T, E> {
     fn context(self, action: impl Into<Cow<'static, str>>) -> Result<T>;
 }
 
+// Limit the causes read, in case a faulty error returns itself as its source.
+const MAX_CAUSES: usize = 32;
+
+/// Join an error and its causes in one buffer, skipping text already included.
+fn chain(error: &dyn Error) -> String {
+    let mut message = error.to_string();
+    let causes = std::iter::successors(error.source(), |&cause| cause.source());
+    for cause in causes.take(MAX_CAUSES) {
+        let end = message.len();
+        // Writing to a String only fails if the cause's own Display fails.
+        let written = write!(message, ": {cause}");
+        let (previous, added) = message.split_at(end);
+        if written.is_err() || includes(previous, &added[2..]) {
+            message.truncate(end);
+        }
+    }
+    message
+}
+
+/// Whether a message is its cause or ends with it after `: `, as many errors do.
+/// Repeating a cause is better than losing it, so other matches don't count.
+fn includes(message: &str, cause: &str) -> bool {
+    cause.is_empty()
+        || message
+            .strip_suffix(cause)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with(": "))
+}
+
+// These helpers take `dyn Error` so each error type does not compile its own copy.
 fn take_diagnosis(error: &mut (dyn Error + 'static)) -> Option<Diagnosis> {
     error.downcast_mut::<Diagnosis>().map(std::mem::take)
 }
 
-impl Source {
-    fn capture<E: Error>(error: &E) -> Self {
-        Self {
-            kind: std::any::type_name::<E>(),
-            message: error.to_string(),
-        }
-    }
+fn capture(error: &dyn Error, kind: &'static str, diagnosis: &mut Diagnosis) {
+    diagnosis
+        .technical
+        .get_or_insert_default()
+        .source
+        .get_or_insert_with(|| Source {
+            kind,
+            message: chain(error),
+        });
 }
 
-fn classify<E: Error + 'static>(mut error: E, mut diagnosis: Diagnosis) -> Diagnosis {
-    if let Some(previous) = take_diagnosis(&mut error) {
+fn classify(
+    error: &mut (dyn Error + 'static),
+    kind: &'static str,
+    mut diagnosis: Diagnosis,
+) -> Diagnosis {
+    if let Some(previous) = take_diagnosis(error) {
         diagnosis.visibility = previous.visibility;
         if let Some(data) = diagnosis.technical.as_mut() {
             data.source = previous.technical.and_then(|t| t.source);
@@ -91,8 +128,26 @@ fn classify<E: Error + 'static>(mut error: E, mut diagnosis: Diagnosis) -> Diagn
             diagnosis.technical = Some(data);
         }
     } else {
-        diagnosis.technical.get_or_insert_default().source = Some(Source::capture(&error));
+        // An entry's own source gives way to the error that actually failed.
+        if let Some(data) = diagnosis.technical.as_mut() {
+            data.source = None;
+        }
+        capture(error, kind, &mut diagnosis);
     }
+    diagnosis
+}
+
+fn add_context(
+    error: &mut (dyn Error + 'static),
+    kind: &'static str,
+    action: Cow<'static, str>,
+) -> Diagnosis {
+    let mut diagnosis = take_diagnosis(error).unwrap_or_else(|| {
+        let mut diagnosis = Diagnosis::default();
+        capture(error, kind, &mut diagnosis);
+        diagnosis
+    });
+    diagnosis.failure = Some(action);
     diagnosis
 }
 
@@ -103,12 +158,9 @@ impl<T, E: Error + 'static> ResultExt<T, E> for std::result::Result<T, E> {
     {
         self.map_err(|mut error| {
             take_diagnosis(&mut error).unwrap_or_else(|| {
-                let mut d = error.diagnose();
-                d.technical
-                    .get_or_insert_default()
-                    .source
-                    .get_or_insert_with(|| Source::capture(&error));
-                d
+                let mut diagnosis = error.diagnose();
+                capture(&error, type_name::<E>(), &mut diagnosis);
+                diagnosis
             })
         })
     }
@@ -118,9 +170,9 @@ impl<T, E: Error + 'static> ResultExt<T, E> for std::result::Result<T, E> {
     }
 
     fn diagnose_by<D: Diagnose>(self, select: impl FnOnce(&E) -> D) -> Result<T> {
-        self.map_err(|error| {
+        self.map_err(|mut error| {
             let diagnosis = select(&error).diagnose();
-            classify(error, diagnosis)
+            classify(&mut error, type_name::<E>(), diagnosis)
         })
     }
 
@@ -133,22 +185,13 @@ impl<T, E: Error + 'static> ResultExt<T, E> for std::result::Result<T, E> {
         select: impl FnOnce(&E) -> D,
         action: impl Into<Cow<'static, str>>,
     ) -> Result<T> {
-        self.map_err(|error| {
+        self.map_err(|mut error| {
             let diagnosis = select(&error).diagnose_with(Some(action.into()));
-            classify(error, diagnosis)
+            classify(&mut error, type_name::<E>(), diagnosis)
         })
     }
 
     fn context(self, action: impl Into<Cow<'static, str>>) -> Result<T> {
-        self.map_err(|mut error| {
-            let d = take_diagnosis(&mut error).unwrap_or_else(|| Diagnosis {
-                technical: Some(Box::new(crate::Technical {
-                    source: Some(Source::capture(&error)),
-                    details: None,
-                })),
-                ..Default::default()
-            });
-            d.failure(action)
-        })
+        self.map_err(|mut error| add_context(&mut error, type_name::<E>(), action.into()))
     }
 }

@@ -14,7 +14,7 @@ fn parse() -> diagnostics::Result<u16> {
     let field = "port";
     "bad"
         .parse()
-        .context_as(Problem::CLI_001, lfmt!("Could not read the {field}"))
+        .context_as(Problem::Invalid, lfmt!("Could not read the {field}"))
 }
 
 fn main() {

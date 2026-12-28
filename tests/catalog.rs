@@ -192,3 +192,19 @@ fn replacing_the_action_skips_the_failure_template() {
         .unwrap_err();
     assert_eq!(report.failure.as_deref(), Some("Load"));
 }
+
+#[test]
+fn codes_lists_own_codes_in_declaration_order() {
+    assert_eq!(
+        MathError::CODES,
+        [
+            MathError::OVERFLOW_CODE,
+            MathError::ZERO_CODE,
+            MathError::INPUT_CODE
+        ]
+    );
+    assert_eq!(Generic::<u8>::CODES.len(), 2);
+    // Transparent variants belong to the inner enum.
+    assert!(Wrapper::CODES.is_empty());
+    assert!(Plain::CODES.is_empty());
+}

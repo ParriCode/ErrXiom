@@ -23,9 +23,9 @@ enum FileError {
 
 fn select(error: &io::Error) -> FileError {
     match error.kind() {
-        ErrorKind::NotFound => FileError::IO_001,
-        ErrorKind::PermissionDenied => FileError::IO_002,
-        _ => FileError::IO_003,
+        ErrorKind::NotFound => FileError::Missing,
+        ErrorKind::PermissionDenied => FileError::Denied,
+        _ => FileError::Other,
     }
 }
 

@@ -7,7 +7,7 @@ resolver = "3"
 [package]
 name = "errxiom"
 description = "Turn typed Rust errors into diagnostics with error codes, recovery advice, and structured output."
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 authors = ["Jose Luis Parrilla Fuentes <theparri@protonmail.com>"]
 license = "0BSD"
@@ -20,9 +20,9 @@ serde = ["dep:serde"]
 json = ["serde", "dep:serde_json"]
 
 [dependencies]
-serde = { version = "1.0.230", features = ["derive"], optional = true }
+serde = { version = "1.0.230", optional = true }
 serde_json = { version = "1.0.157", optional = true }
-errxiom-derive = { version = "0.3.0", path = "errxiom-derive" }
+errxiom-derive = { version = "0.3.1", path = "errxiom-derive" }
 
 [dev-dependencies]
 serde_json = "1.0.157"

@@ -22,8 +22,8 @@ fn divide(a: u32, b: u32) -> Result<f64, MathError> {
 }
 
 fn average(total: u32, count: u32) -> errxiom::Result<f64> {
-    let value =
-        divide(total, count).context_as(MathError::MATH_001, "Could not calculate the average")?;
+    let value = divide(total, count)
+        .context_as(MathError::DivisionByZero, "Could not calculate the average")?;
     Ok(value)
 }
 
@@ -33,7 +33,7 @@ fn success_preserves_the_value_and_skips_lazy_context() {
     fn unexpected() -> String {
         panic!("context must not run on success")
     }
-    let value = divide(0, 7).context_as(MathError::MATH_001, lfmt!("{}", unexpected()));
+    let value = divide(0, 7).context_as(MathError::DivisionByZero, lfmt!("{}", unexpected()));
     assert_eq!(
         divide(0, 7).context(lfmt!("{}", unexpected())).unwrap(),
         0.0
@@ -63,7 +63,7 @@ fn dynamic_context_runs_once_even_when_rendered_twice() {
     let name = String::from("speed");
     let error = divide(10, 0)
         .context_as(
-            MathError::MATH_001,
+            MathError::DivisionByZero,
             lfmt!("Could not calculate {}", {
                 calls.set(calls.get() + 1);
                 name
@@ -121,7 +121,7 @@ enum FileError {
 fn conversion_captures_the_message_and_accepts_owned_actions() {
     let source = io::Error::other("private_marker");
     let d = Err::<(), _>(source)
-        .context_as(FileError::IO_001, String::from("Open failed"))
+        .context_as(FileError::Missing, String::from("Open failed"))
         .unwrap_err();
     assert_eq!(d.code.to_string(), "IO-001");
     assert_eq!(d.reason, FileError::Missing.reason());
@@ -246,4 +246,10 @@ fn combined_context_skips_interpolated_failure_even_through_delegation() {
     let d = failed().diagnose_as(entry()).unwrap_err();
     assert_eq!(d.failure.as_deref(), Some("Open file"));
     assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn compact_escapes_control_characters_around_multibyte_text() {
+    let d = errxiom::Diagnosis::default().failure("\nñandú\t€\u{85}fin\r");
+    assert_eq!(d.compact().to_string(), "ERROR \\nñandú\\t€\\u{85}fin\\r");
 }

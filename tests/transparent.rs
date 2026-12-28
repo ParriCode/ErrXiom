@@ -194,7 +194,7 @@ enum ImportError {
 fn transparent_override_preserves_the_action_and_original_code() {
     fn import() -> Result<(), ImportError> {
         Err::<(), _>(ReadError::Missing)
-            .diagnose_as(ReadError::READ_001)
+            .diagnose_as(ReadError::Missing)
             .context("Import failed")?;
         Ok(())
     }

@@ -5,11 +5,11 @@ use errxiom::{Diagnose, ResultExt};
 use support::{MathError, divide};
 
 fn average(total: u32, count: u32) -> errxiom::Result<f64> {
-    divide(total, count).context_as(MathError::MATH_001, "Could not calculate the average")
+    divide(total, count).context_as(MathError::DivisionByZero, "Could not calculate the average")
 }
 
 fn speed(distance: u32, seconds: u32) -> errxiom::Result<f64> {
-    divide(distance, seconds).context_as(MathError::MATH_001, "Could not calculate the speed")
+    divide(distance, seconds).context_as(MathError::DivisionByZero, "Could not calculate the speed")
 }
 
 fn main() {

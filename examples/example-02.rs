@@ -7,18 +7,21 @@ use support::{MathError, divide};
 
 fn calculate(args: &[String]) -> errxiom::Result<f64> {
     let [a, b] = args else {
-        return Err(MathError::MATH_002
+        return Err(MathError::InvalidOperands
             .diagnose()
             .failure("Could not read the operands"));
     };
     let a = a
         .parse()
-        .context_as(MathError::MATH_002, "Could not read the dividend")?;
+        .context_as(MathError::InvalidOperands, "Could not read the dividend")?;
     let b = b
         .parse()
-        .context_as(MathError::MATH_002, "Could not read the divisor")?;
+        .context_as(MathError::InvalidOperands, "Could not read the divisor")?;
     // Only validated numbers reach the public heading. Format it on failure.
-    divide(a, b).context_as(MathError::MATH_001, lfmt!("Could not divide {a} by {b}"))
+    divide(a, b).context_as(
+        MathError::DivisionByZero,
+        lfmt!("Could not divide {a} by {b}"),
+    )
 }
 
 fn main() -> ExitCode {
