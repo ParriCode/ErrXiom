@@ -18,13 +18,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{}", diagnosis.colored());
     #[cfg(feature = "json")]
     println!("{}", diagnosis.to_json()?);
-    #[cfg(feature = "csv")]
-    println!("{}", diagnosis.to_csv()?);
-    #[cfg(feature = "toml")]
-    println!("{}", diagnosis.to_toml()?);
-    #[cfg(feature = "toon")]
-    println!("{}", diagnosis.to_toon()?);
-    #[cfg(feature = "xml")]
-    println!("{}", diagnosis.to_xml()?);
     Ok(())
 }

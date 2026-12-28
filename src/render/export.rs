@@ -5,11 +5,9 @@ use serde::Serialize;
 /// A borrowed, serializable view of the fields selected for output.
 ///
 /// Build it with [`Diagnosis::public_view`] or [`Diagnosis::verbose_view`] and
-/// pass it to any Serde serializer. It uses the same schema as the `to_*` exports.
-/// Absent fields serialize as `None`.
-///
-/// The view does not check that text is valid for the target format. XML 1.0
-/// rejects some control characters, which `Diagnosis::to_xml` detects.
+/// pass it to any Serde serializer. It uses the same schema as `to_json`.
+/// Absent fields serialize as `None`. The view does not check that text is valid
+/// for the target format.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename = "diagnosis")]
 #[must_use]
@@ -74,95 +72,21 @@ impl Diagnosis {
     }
 }
 
-// Both entry points use the same schema and preserve the serializer's error type.
-#[cfg(any(
-    feature = "json",
-    feature = "csv",
-    feature = "toml",
-    feature = "toon",
-    feature = "xml"
-))]
-macro_rules! export {
-    ($normal:ident,$verbose:ident,$format:literal,$error:ty,$encode:path) => {
-        impl Diagnosis {
-            #[doc=concat!("Encode as ",$format," using the configured detail visibility.\n\n# Errors\nReturns an error if encoding fails.")]
-            pub fn $normal(&self)->Result<String,$error> { $encode(&self.record(false)) }
-            #[doc=concat!("Encode as ",$format," requesting details unless explicitly disabled.\n\n# Errors\nReturns an error if encoding fails.")]
-            pub fn $verbose(&self)->Result<String,$error> { $encode(&self.record(true)) }
-        }
-    };
-}
-
 #[cfg(feature = "json")]
-export!(
-    to_json,
-    to_json_verbose,
-    "JSON",
-    serde_json::Error,
-    serde_json::to_string
-);
-#[cfg(feature = "toml")]
-export!(
-    to_toml,
-    to_toml_verbose,
-    "TOML",
-    toml::ser::Error,
-    toml::to_string
-);
-#[cfg(feature = "toon")]
-export!(
-    to_toon,
-    to_toon_verbose,
-    "TOON",
-    serde_toon::Error,
-    serde_toon::to_string
-);
-#[cfg(feature = "xml")]
-export!(to_xml, to_xml_verbose, "XML", quick_xml::se::SeError, xml);
-#[cfg(feature = "csv")]
-export!(
-    to_csv,
-    to_csv_verbose,
-    "CSV with a header",
-    csv::Error,
-    csv_record
-);
-
-#[cfg(feature = "csv")]
-fn csv_record(record: &DiagnosisView<'_>) -> Result<String, csv::Error> {
-    let mut bytes = Vec::new();
-    {
-        let mut writer = csv::Writer::from_writer(&mut bytes);
-        writer.serialize(record)?;
-        writer.flush()?;
+impl Diagnosis {
+    /// Encode as JSON using the configured detail visibility.
+    ///
+    /// # Errors
+    /// Returns an error if encoding fails.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(&self.record(false))
     }
-    Ok(String::from_utf8(bytes)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.utf8_error()))?)
-}
 
-#[cfg(feature = "xml")]
-fn xml(record: &DiagnosisView<'_>) -> Result<String, quick_xml::se::SeError> {
-    // XML 1.0 cannot represent these characters even as numeric entities.
-    for text in [
-        record.category,
-        record.failure,
-        record.reason,
-        record.solution,
-        record.details,
-        record.source_type,
-        record.source_message,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if text
-            .chars()
-            .any(|c| matches!(c,'\0'..='\x08'|'\x0b'|'\x0c'|'\x0e'..='\x1f'|'\u{fffe}'|'\u{ffff}'))
-        {
-            return Err(quick_xml::se::SeError::Custom(
-                "Invalid XML 1.0 character".into(),
-            ));
-        }
+    /// Encode as JSON requesting details unless explicitly disabled.
+    ///
+    /// # Errors
+    /// Returns an error if encoding fails.
+    pub fn to_json_verbose(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(&self.record(true))
     }
-    quick_xml::se::to_string(record)
 }

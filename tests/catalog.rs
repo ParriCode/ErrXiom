@@ -126,3 +126,69 @@ fn codes_compare_hash_and_sort_by_category_and_id() {
         ["", "001", "MATH-001", "MATH-1000"]
     );
 }
+
+#[derive(Debug, thiserror::Error, Diagnose)]
+#[error("generic")]
+#[category("GEN")]
+enum Generic<'a, T: std::fmt::Display + std::fmt::Debug> {
+    #[code(1)]
+    #[failure("Bad {0}")]
+    Value(T),
+    #[code(2)]
+    Text(&'a str),
+    #[details("only here")]
+    Uncoded,
+}
+
+#[test]
+fn generic_enums_share_code_constants_and_fall_back_to_the_category() {
+    let value = Generic::Value(3).diagnose();
+    assert_eq!(*value.code, Generic::<u8>::VALUE_CODE);
+    assert_eq!(value.failure.as_deref(), Some("Bad 3"));
+    assert_eq!(value.detail_text(), None);
+    let text = Generic::<u8>::Text("a");
+    assert_eq!(text.code().to_string(), "GEN-002");
+    assert_eq!(text.failure(), None);
+    let uncoded = Generic::<u8>::Uncoded.diagnose();
+    assert_eq!(uncoded.code.to_string(), "GEN");
+    assert_eq!(uncoded.detail_text(), Some("only here"));
+}
+
+#[derive(Debug, thiserror::Error, Diagnose)]
+#[error("plain")]
+enum Plain {
+    Only,
+}
+
+#[test]
+fn an_enum_without_attributes_uses_the_trait_defaults() {
+    let report = Err::<(), _>(Plain::Only).diagnose().unwrap_err();
+    assert!(report.code.is_empty());
+    assert_eq!(report.to_string(), "ERROR");
+    let report = Err::<(), _>(Plain::Only)
+        .diagnose()
+        .context("Load")
+        .unwrap_err();
+    assert_eq!(report.to_string(), "ERROR Load");
+}
+
+#[test]
+fn replacing_the_action_skips_the_failure_template() {
+    #[derive(Debug)]
+    struct Unprintable;
+    impl std::fmt::Display for Unprintable {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            panic!("the replaced failure was formatted")
+        }
+    }
+    #[derive(Debug, thiserror::Error, Diagnose)]
+    #[error("local")]
+    enum Local {
+        #[failure("Open {0}")]
+        Open(Unprintable),
+    }
+    let report = Err::<(), _>(std::fmt::Error)
+        .context_as(Local::Open(Unprintable), "Load")
+        .unwrap_err();
+    assert_eq!(report.failure.as_deref(), Some("Load"));
+}

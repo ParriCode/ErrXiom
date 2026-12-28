@@ -186,15 +186,27 @@ eprintln!("{report}");
 
 `eprintln!("{error}")` prints the multiline view. Use `error.compact()` for one line, or `error.colored()` with the `color` feature.
 
-For structured output, enable the matching Cargo feature: `json`, `csv`, `toml`, `toon` or `xml`. Each adds methods such as `error.to_json()?` and `error.to_json_verbose()?`, with their own serialization errors.
+For JSON, enable the `json` feature and call `error.to_json()?` or `error.to_json_verbose()?`.
 
-Exports include `source_type` and `source_message` after `details`. Hidden or missing values become null (JSON, TOON), empty cells (CSV), empty elements (XML) or omitted keys (TOML).
+The output includes `source_type` and `source_message` after `details`. Hidden or missing values become `null`.
 
 Compare the formats with [example 05](../examples/example-05.rs):
 
 ```sh
 cargo run --all-features --example example-05 -- -v
 ```
+
+### Use another format
+
+Enable the `serde` feature, add the serializer you want to your own project and pass it a view:
+
+```rust,ignore
+let text = toml::to_string(&error.public_view())?;
+```
+
+This also replaces the `to_csv`, `to_toml`, `to_toon` and `to_xml` methods and their features, which ErrXiom no longer includes. Where you called a `to_*_verbose` method, pass `error.verbose_view()` instead. If the output depends on a flag, use `error.verbose(flag).verbose_view()`.
+
+The serializer decides how to write missing values and which characters it accepts. XML 1.0 can't represent some control characters, so check the text first if it might contain them.
 
 ### Return a diagnosis from a web handler
 
@@ -205,7 +217,7 @@ Enable the `serde` feature to pass a diagnosis to any Serde consumer, such as th
 | `error.public_view()` | Never included, even after `.verbose(true)` or `.show_all()`. |
 | `error.verbose_view()` | Included unless explicitly hidden. Only for trusted consumers. |
 
-Both use the same fields as the structured exports and respect the other visibility settings. They don't sanitize `failure`, `reason` or `solution`, so only interpolate values safe to show.
+Both use the same fields as `to_json()` and respect the other visibility settings. They don't sanitize `failure`, `reason` or `solution`, so only interpolate values safe to show.
 
 In Axum, wrap the diagnosis in your own type so handlers can use `?`:
 

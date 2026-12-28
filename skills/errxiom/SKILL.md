@@ -285,7 +285,7 @@ fn report(error: errxiom::Diagnosis, verbose: bool) {
 | Terminal | `{d}`, or `{d:#}` to request details and source |
 | One line | `d.compact()` |
 | Web client | `d.public_view()`, never includes details or source |
-| Script or agent | `d.to_json()?`, `d.to_toon()?` |
+| Script or agent | `d.to_json()?` with the `json` feature |
 | Only some fields | `d.hide_all().code_visible(true).failure_visible(true)` |
 
 Never show `{:?}` or return `Err(diagnosis)` from `main`: `Debug` reveals hidden
