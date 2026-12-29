@@ -72,9 +72,9 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status();
-        // Log the typed error while it still has its causes.
-        tracing::error!(code = %self.code(), error = &self as &dyn std::error::Error);
-        let diagnosis = self.diagnose();
+        // Unlike `diagnose()`, this keeps the text of the error and its causes.
+        let diagnosis = self.into_diagnosis();
+        log(&diagnosis);
         // The view borrows the diagnosis, so build the response here.
         (status, Json(diagnosis.public_view())).into_response()
     }
@@ -97,9 +97,9 @@ async fn set_port(input: String) -> Result<String, ApiError> {
 
 ## Logs
 
-`tracing` needs no extra feature. With a typed error, log the error itself, as
-`into_response` does above. `tracing-subscriber` also prints its causes, but other
-subscribers may not. With only a `Diagnosis`, log what the client doesn't see:
+`tracing` needs no extra feature. Convert a typed error with `into_diagnosis()` and
+log what the client doesn't see. Don't log `&error as &dyn Error`:
+`tracing-journald` only writes its first message, without causes.
 
 ```rust
 fn log(diagnosis: &errxiom::Diagnosis) {

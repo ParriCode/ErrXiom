@@ -99,11 +99,11 @@ fn includes(message: &str, cause: &str) -> bool {
 }
 
 // These helpers take `dyn Error` so each error type does not compile its own copy.
-fn take_diagnosis(error: &mut (dyn Error + 'static)) -> Option<Diagnosis> {
+pub(crate) fn take_diagnosis(error: &mut (dyn Error + 'static)) -> Option<Diagnosis> {
     error.downcast_mut::<Diagnosis>().map(std::mem::take)
 }
 
-fn capture(error: &dyn Error, kind: &'static str, diagnosis: &mut Diagnosis) {
+pub(crate) fn capture(error: &dyn Error, kind: &'static str, diagnosis: &mut Diagnosis) {
     diagnosis
         .technical
         .get_or_insert_default()
@@ -156,13 +156,7 @@ impl<T, E: Error + 'static> ResultExt<T, E> for std::result::Result<T, E> {
     where
         E: Diagnose,
     {
-        self.map_err(|mut error| {
-            take_diagnosis(&mut error).unwrap_or_else(|| {
-                let mut diagnosis = error.diagnose();
-                capture(&error, type_name::<E>(), &mut diagnosis);
-                diagnosis
-            })
-        })
+        self.map_err(Diagnose::into_diagnosis)
     }
 
     fn diagnose_as(self, entry: impl Diagnose) -> Result<T> {

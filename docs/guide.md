@@ -274,7 +274,7 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status();
-        let diagnosis = self.diagnose();
+        let diagnosis = self.into_diagnosis();
         (status, Json(diagnosis.public_view())).into_response()
     }
 }
@@ -309,16 +309,9 @@ tracing::error!(
 
 Reading fields directly ignores visibility settings. Leave out `details` and `source` if they might contain secrets.
 
-`result.diagnose()` captures the original error and its causes, but `error.diagnose()` doesn't, because you still have the error. Log that error directly. `tracing-subscriber` prints its causes too:
+`error.into_diagnosis()` and the `ResultExt` methods capture the original error and its causes as text, so every subscriber writes them. `error.diagnose()` only borrows the error and captures nothing.
 
-```rust,ignore
-tracing::error!(
-    code = %error.code(),
-    error = &error as &dyn std::error::Error,
-);
-```
-
-Other subscribers may print only the first message. In that case, follow `error.source()` yourself.
+Avoid logging the typed error with `error = &error as &dyn std::error::Error`. `tracing-subscriber` prints its causes, but `tracing-journald` only writes the first message.
 
 ### Forward a wrapped error
 
@@ -398,8 +391,6 @@ assert_eq!(error.failure().as_deref(), Some("Could not set the server port"));
 ```
 
 Printed codes use a hyphen and at least three digits. If you omit the category or the code, the other still shows; omit both and the header is plain `ERROR`.
-
-Older code may use `CliError::CLI_001`, an alias of `CliError::InvalidPort`. The derive still generates one for each coded variant without fields, so the category of those enums must be valid in a Rust constant name. Prefer the variant: it says what happened and also works with fields.
 
 ### Recognize a code
 

@@ -1,6 +1,7 @@
 //! Build and format user guidance independently of the original error.
 
 use super::errorcode::ErrorCode;
+use super::result::{capture, take_diagnosis};
 use std::borrow::Cow;
 use std::error::Error;
 
@@ -114,9 +115,22 @@ pub trait Diagnose: Error {
         d
     }
 
-    /// Build a value the caller can customize before rendering.
+    /// Build a value the caller can customize before rendering. It borrows the
+    /// error, so it captures no source. See [`Self::into_diagnosis`].
     fn diagnose(&self) -> Diagnosis {
         build(self, None)
+    }
+
+    /// Consume the error, also capturing its text and causes for verbose output.
+    fn into_diagnosis(mut self) -> Diagnosis
+    where
+        Self: Sized + 'static,
+    {
+        take_diagnosis(&mut self).unwrap_or_else(|| {
+            let mut diagnosis = self.diagnose();
+            capture(&self, std::any::type_name::<Self>(), &mut diagnosis);
+            diagnosis
+        })
     }
 }
 

@@ -56,7 +56,10 @@ fn every_conversion_keeps_the_causes() {
     );
     assert_eq!(message(fail().diagnose().context("Load")), expected);
 
-    let d = fail().diagnose().unwrap_err();
+    let d = fail().unwrap_err().into_diagnosis();
+    assert_eq!(d.captured_source().unwrap().message, expected);
+    // Converting a diagnosis again keeps what it already captured.
+    let d = d.into_diagnosis();
     assert!(!d.to_string().contains("dns error"));
     assert!(format!("{d:#}").contains(expected));
 }

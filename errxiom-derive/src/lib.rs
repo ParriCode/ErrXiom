@@ -59,10 +59,7 @@ struct MatchArms {
 }
 
 /// Derive diagnostics for an enum with an optional category and optional numeric codes.
-/// A coded unit variant with a category also defines an alias such as
-/// `Self::MATH_001`, so the category must form a Rust identifier prefix. Prefer
-/// the variant's own name in new code.
-/// Every variant with its own code, including those with fields, also defines an
+/// Every variant with its own code, including those with fields, defines an
 /// `ErrorCode` constant named after the variant, such as
 /// `Self::DIVISION_BY_ZERO_CODE` for `DivisionByZero`. Use it to match on a code.
 /// `Self::CODES` lists them in declaration order. It is empty without own codes and
@@ -280,7 +277,7 @@ struct ExpansionContext<'a> {
     name: &'a syn::Ident,
     runtime: Tokens,
     category: Tokens,
-    category_literal: Option<LitStr>,
+    has_category: bool,
     variant_names: HashSet<&'a syn::Ident>,
 }
 
@@ -304,7 +301,7 @@ fn expand(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         name,
         runtime: resolve_runtime(name)?,
         category: validate_category(category_literal.as_ref())?,
-        category_literal,
+        has_category: category_literal.is_some(),
         variant_names,
     };
     let transparent_default = transparent(&input.attrs)?;
@@ -510,8 +507,8 @@ fn expand_local(
         name,
         runtime,
         category,
-        category_literal,
         variant_names,
+        ..
     } = context;
     let ident = &variant.ident;
     let attrs = &variant.attrs;
@@ -528,27 +525,6 @@ fn expand_local(
                 code,
                 format!("Duplicate code {value} in {name}"),
             ));
-        }
-        if let (Some(prefix), Fields::Unit) = (category_literal, &variant.fields) {
-            let key = format!("{}_{value:03}", prefix.value());
-            let constant = syn::parse_str::<syn::Ident>(&key)
-                .ok()
-                .filter(|ident| ident == key.as_str() && !key.starts_with("r#"))
-                .ok_or_else(|| {
-                    syn::Error::new_spanned(prefix, "Category must form a valid Rust constant name")
-                })?;
-            if variant_names.contains(&constant) {
-                return Err(syn::Error::new_spanned(
-                    code,
-                    format!("Constant {constant} conflicts with a variant"),
-                ));
-            }
-            let doc = format!("Alias for [`Self::{ident}`].");
-            catalog.constants.extend(quote! {
-                #[doc = #doc]
-                #[allow(non_upper_case_globals)]
-                pub const #constant: Self = Self::#ident;
-            });
         }
         match code_constant(ident, variant_names, &mut catalog.code_names) {
             Ok(constant) => {
@@ -593,14 +569,14 @@ fn generate_impl(
         name,
         runtime,
         category,
-        category_literal,
+        has_category,
         ..
     } = context;
     let none = quote!(::core::option::Option::None);
     let message = quote!(::core::option::Option<::std::borrow::Cow<'static, str>>);
 
     // Skip every method that would only repeat its default from the trait.
-    let code = (!arms.codes.is_empty() || category_literal.is_some()).then(|| {
+    let code = (!arms.codes.is_empty() || *has_category).then(|| {
         let body = arms
             .codes
             .into_body(&quote!(&#runtime::ErrorCode { category: #category, id: #none }));

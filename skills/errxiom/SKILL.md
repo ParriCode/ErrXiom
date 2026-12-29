@@ -22,7 +22,7 @@ Read these when they apply:
 - [references/migrating.md](references/migrating.md): replacing `anyhow`, `Box<dyn Error>` or plain `thiserror`.
 
 The `*_CODE` constants, `public_view()` and `verbose_view()` need errxiom 0.4.1
-or later. `CODES` and captured causes need errxiom 0.5.1 or later. Check
+or later, `CODES` and captured causes 0.5.1, and `into_diagnosis()` 0.6.0. Check
 `Cargo.toml` first.
 
 ## 1. Define the guidance once
@@ -81,8 +81,7 @@ The derive generates these constants:
 | `ConfigError::INVALID_PORT_CODE` | `ErrorCode` | Every variant with its own code, even with fields | **Recognize** one later |
 | `ConfigError::CODES` | `&[ErrorCode]` | Every enum, in declaration order | **List** its codes |
 
-Create errors with the variant itself, such as `ConfigError::InvalidPort`. Older
-code may use its alias `ConfigError::CFG_001`. Don't write new ones.
+Create errors with the variant itself, such as `ConfigError::InvalidPort`.
 
 ## 2. Reuse an entry, change the action
 
@@ -173,6 +172,7 @@ does not compile, so convert it:
 | You have | Write |
 | --- | --- |
 | A typed error with the right messages | `.diagnose()?` |
+| The same, without a `Result` | `error.into_diagnosis()` |
 | Any error, one fix for all failures | `.diagnose_as(entry)?` |
 | Any error, the fix depends on it | `.diagnose_by(classify)?` |
 | The same, plus a caller-specific first line | `.context_as(entry, "...")?` or `.context_by(classify, "...")?` |

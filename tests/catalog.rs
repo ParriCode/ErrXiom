@@ -27,15 +27,27 @@ enum Other {
 }
 
 #[test]
-fn constants_are_typed_and_scoped_to_the_enum() {
-    const ZERO: MathError = MathError::MATH_001;
-    assert!(matches!(ZERO, MathError::Zero));
-    assert_eq!(ZERO.code().to_string(), "MATH-001");
-    assert_eq!(ZERO.reason().as_deref(), Some("Zero divisor"));
-    assert!(matches!(MathError::MATH_1000, MathError::Overflow));
-    assert!(matches!(Other::MATH_001, Other::Invalid));
+fn codes_combine_the_category_and_the_number() {
+    assert_eq!(MathError::Zero.code().to_string(), "MATH-001");
+    assert_eq!(MathError::Zero.reason().as_deref(), Some("Zero divisor"));
+    assert_eq!(MathError::Overflow.code().to_string(), "MATH-1000");
+    assert_eq!(Other::Invalid.code().to_string(), "MATH-001");
     assert_eq!(MathError::Unknown.code().id, None);
     assert_eq!(MathError::Input(3).code().id, Some(2));
+}
+
+#[derive(Debug, thiserror::Error, Diagnose)]
+#[error("missing")]
+#[category("FILE-IO")]
+enum Hyphenated {
+    #[code(1)]
+    Missing,
+}
+
+#[test]
+fn categories_need_not_be_valid_rust_names() {
+    assert_eq!(Hyphenated::Missing.code().to_string(), "FILE-IO-001");
+    assert_eq!(Hyphenated::MISSING_CODE, *Hyphenated::Missing.code());
 }
 
 #[derive(Debug, thiserror::Error, Diagnose)]
